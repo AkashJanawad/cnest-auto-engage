@@ -36,7 +36,7 @@ concurrency:
 jobs:
   auto-engage:
 
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
 
     timeout-minutes: 20
 
@@ -92,7 +92,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.17.0"
           cache: "npm"
 
 
