@@ -1,0 +1,55 @@
+# ===================================================
+# CNEST AutoEngage — Master Settings
+# All values can be overridden via environment variables.
+# ===================================================
+
+app:
+  name: "CNEST AutoEngage"
+  version: "1.0.0"
+  timezone: "Asia/Kolkata"
+  posting_time: "10:00"
+
+llm:
+  provider: "openrouter"
+  model: "openrouter/free"
+  temperature: 0.5
+  max_output_tokens: 1200
+  retry_attempts: 3
+  retry_backoff_max: 60
+
+content:
+  freshness_hours: 72
+  min_relevance_score: 0.70
+  max_candidates_to_gemini: 5
+  duplicate_history_days: 30
+  fallback_to_evergreen: true
+
+poster:
+  width: 1080
+  height: 1350
+  output_dir: "output"
+  template_dir: "assets/templates"
+  font_dir: "assets/fonts"
+  fonts:
+    headline_size: 52
+    body_size: 34
+    category_size: 26
+    date_size: 22
+    min_size: 18
+  # Templates with dark content boxes (use white text)
+  dark_templates:
+    - "template_03.jpg"
+    - "template_04.jpg"
+
+whatsapp:
+  session_chunk_size_kb: 256
+  connection_timeout_sec: 90
+  send_timeout_sec: 30
+  max_auth_retries: 2
+
+firebase:
+  base_path: "cnest-auto-engage"
+
+logging:
+  level: "INFO"
+  format: "[%(levelname)s] %(asctime)s - %(name)s - %(message)s"

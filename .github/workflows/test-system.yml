@@ -1,0 +1,86 @@
+name: System Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_scope:
+        description: 'What to test'
+        required: true
+        type: choice
+        options:
+          - python_tests_only
+          - content_generation_dry_run
+          - full_dry_run
+
+env:
+  GEMINI_API_KEY:                   ${{ secrets.GEMINI_API_KEY }}
+  FIREBASE_DATABASE_URL:            ${{ secrets.FIREBASE_DATABASE_URL }}
+  FIREBASE_SERVICE_ACCOUNT_JSON:    ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+  WHATSAPP_SESSION_ENCRYPTION_KEY:  ${{ secrets.WHATSAPP_SESSION_ENCRYPTION_KEY }}
+  WA_TARGET_CHAT_ID:                ${{ vars.WA_TEST_CHAT_ID }}
+  DRY_RUN:                          'true'
+  LOG_LEVEL:                        DEBUG
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-mock
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install fonts (for poster tests)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-dejavu fonts-dejavu-core
+
+      # ── Unit tests (always run) ────────────────────────────────────────────
+      - name: Run Python unit tests
+        run: |
+          PYTHONPATH=. pytest tests/ -v --tb=short
+
+      # ── Content generation dry run ─────────────────────────────────────────
+      - name: Content generation + poster (dry run)
+        if: inputs.test_scope == 'content_generation_dry_run' || inputs.test_scope == 'full_dry_run'
+        run: |
+          PYTHONPATH=. DRY_RUN=true python src/python/main.py
+
+      - name: Show generated poster info
+        if: inputs.test_scope == 'content_generation_dry_run' || inputs.test_scope == 'full_dry_run'
+        run: |
+          if [ -f output/today_post.json ]; then
+            echo "=== Generated Post Preview ==="
+            cat output/today_post.json
+          fi
+
+      # ── WhatsApp sender dry run (using TEST chat ID) ───────────────────────
+      - name: WhatsApp sender dry run
+        if: inputs.test_scope == 'full_dry_run'
+        run: |
+          echo "DRY_RUN=true means WhatsApp message will NOT be sent."
+          DRY_RUN=true node src/whatsapp/sender.js
+
+      - name: Clean up
+        if: always()
+        run: |
+          rm -f output/today_post.json
+          find output -name "*.png" -delete 2>/dev/null || true

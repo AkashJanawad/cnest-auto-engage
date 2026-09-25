@@ -1,0 +1,67 @@
+# ===================================================
+# CNEST AutoEngage — Content Categories & Rotation
+# ===================================================
+
+categories:
+  - STARTUP_NEWS
+  - FOUNDER_STORY
+  - STARTUP_LESSON
+  - FUNDING
+  - INCUBATION
+  - OPPORTUNITY
+  - INNOVATION
+  - TECH_TREND
+  - STUDENT_ENTREPRENEURSHIP
+  - STARTUP_TERM
+  - BUSINESS_LESSON
+  - KARNATAKA_ECOSYSTEM
+  - INDIA_STARTUP_ECOSYSTEM
+
+# Day-of-week default rotation (0=Monday, 6=Sunday)
+day_rotation:
+  0: STARTUP_NEWS            # Monday
+  1: FOUNDER_STORY           # Tuesday
+  2: OPPORTUNITY             # Wednesday
+  3: TECH_TREND              # Thursday
+  4: STARTUP_LESSON          # Friday
+  5: INNOVATION              # Saturday
+  6: STARTUP_TERM            # Sunday
+
+# High-priority categories that override day rotation when content is strong
+override_categories:
+  - FUNDING
+  - OPPORTUNITY
+  - KARNATAKA_ECOSYSTEM
+  - STUDENT_ENTREPRENEURSHIP
+
+# Human-readable display names for poster badge
+category_display:
+  STARTUP_NEWS:           "STARTUP NEWS"
+  FOUNDER_STORY:          "FOUNDER STORY"
+  STARTUP_LESSON:         "STARTUP LESSON"
+  FUNDING:                "FUNDING"
+  INCUBATION:             "INCUBATION"
+  OPPORTUNITY:            "OPPORTUNITY"
+  INNOVATION:             "INNOVATION"
+  TECH_TREND:             "TECH TREND"
+  STUDENT_ENTREPRENEURSHIP: "STUDENT ENTREPRENEURSHIP"
+  STARTUP_TERM:           "STARTUP TERM"
+  BUSINESS_LESSON:        "BUSINESS LESSON"
+  KARNATAKA_ECOSYSTEM:    "KARNATAKA ECOSYSTEM"
+  INDIA_STARTUP_ECOSYSTEM: "INDIA ECOSYSTEM"
+
+# WhatsApp caption category emojis
+category_emoji:
+  STARTUP_NEWS:           "🚀"
+  FOUNDER_STORY:          "👨‍💼"
+  STARTUP_LESSON:         "📚"
+  FUNDING:                "💰"
+  INCUBATION:             "🏢"
+  OPPORTUNITY:            "🎯"
+  INNOVATION:             "💡"
+  TECH_TREND:             "⚡"
+  STUDENT_ENTREPRENEURSHIP: "🎓"
+  STARTUP_TERM:           "📖"
+  BUSINESS_LESSON:        "🔑"
+  KARNATAKA_ECOSYSTEM:    "🌟"
+  INDIA_STARTUP_ECOSYSTEM: "🇮🇳"

@@ -1,0 +1,109 @@
+# ===================================================
+# CNEST AutoEngage — Content Sources
+# All sources are free/public. No API keys required.
+# ===================================================
+
+sources:
+
+  # ── Indian Startup Ecosystem ──────────────────────────────────────────────
+
+  - name: YourStory
+    type: rss
+    url: "https://yourstory.com/feed"
+    enabled: true
+    credibility: 0.90
+    india_relevance: 1.0
+
+  - name: Inc42
+    type: rss
+    url: "https://inc42.com/feed/"
+    enabled: true
+    credibility: 0.90
+    india_relevance: 1.0
+
+  - name: Entrackr
+    type: rss
+    url: "https://entrackr.com/feed/"
+    enabled: true
+    credibility: 0.85
+    india_relevance: 1.0
+
+  - name: VCCircle
+    type: rss
+    url: "https://www.vccircle.com/feed"
+    enabled: true
+    credibility: 0.88
+    india_relevance: 1.0
+
+  - name: TheKen
+    type: rss
+    url: "https://the-ken.com/feed/"
+    enabled: true
+    credibility: 0.88
+    india_relevance: 0.95
+
+  - name: NASSCOM
+    type: rss
+    url: "https://nasscom.in/feed"
+    enabled: true
+    credibility: 0.88
+    india_relevance: 0.90
+    ignore_errors: true
+
+  - name: StartupIndia_Official
+    type: rss
+    url: "https://startupindia.gov.in/content/sih/en/feed.xml"
+    enabled: true
+    credibility: 1.0
+    india_relevance: 1.0
+    ignore_errors: true
+
+  - name: StartupKarnataka
+    type: rss
+    url: "https://www.startupkarnataka.gov.in/rss"
+    enabled: true
+    credibility: 1.0
+    india_relevance: 1.0
+    ignore_errors: true   # may not have valid RSS
+
+  # ── Global Startup / Tech (high-value for Indian students) ───────────────
+
+  - name: TechCrunch_Startups
+    type: rss
+    url: "https://techcrunch.com/category/startups/feed/"
+    enabled: true
+    credibility: 0.92
+    india_relevance: 0.40
+
+  - name: VentureBeat
+    type: rss
+    url: "https://venturebeat.com/feed/"
+    enabled: true
+    credibility: 0.85
+    india_relevance: 0.30
+
+  - name: MIT_TechReview
+    type: rss
+    url: "https://www.technologyreview.com/feed/"
+    enabled: true
+    credibility: 0.95
+    india_relevance: 0.25
+
+  - name: ProductHunt
+    type: rss
+    url: "https://www.producthunt.com/feed"
+    enabled: true
+    credibility: 0.78
+    india_relevance: 0.35
+
+  - name: HackerNews
+    type: hackernews
+    enabled: true
+    credibility: 0.75
+    india_relevance: 0.30
+    min_score: 100
+
+default_source_settings:
+  timeout_sec: 10
+  max_articles: 20
+  ignore_errors: false

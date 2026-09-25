@@ -1,0 +1,30 @@
+{
+  "name": "cnest-auto-engage-whatsapp",
+  "version": "1.0.0",
+  "description": "WhatsApp sender module for CNEST AutoEngage — daily startup news bot",
+  "main": "src/whatsapp/sender.js",
+  "scripts": {
+    "send": "node src/whatsapp/sender.js",
+    "pair": "node src/whatsapp/pair-device.js",
+    "discover": "node src/whatsapp/discover-groups.js",
+    "gen-key": "node -e \"require('./src/whatsapp/crypto').printKey()\"",
+    "dry-run": "cross-env DRY_RUN=true node src/whatsapp/sender.js",
+    "postinstall": "patch-package"
+  },
+  "dependencies": {
+    "cross-env": "^7.0.3",
+    "dotenv": "^16.4.5",
+    "firebase-admin": "^12.0.0",
+    "puppeteer": "^22.0.0",
+    "qrcode-terminal": "^0.12.0",
+    "whatsapp-web.js": "^1.26.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "author": "CNEST KLE Tech",
+  "license": "MIT",
+  "devDependencies": {
+    "patch-package": "^8.0.1"
+  }
+}
