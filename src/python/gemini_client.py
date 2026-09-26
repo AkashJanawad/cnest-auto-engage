@@ -636,18 +636,26 @@ class GeminiClient:
             "HTTP-Referer": "https://klecnest.org/",
             "X-Title": "CNEST AutoEngage",
         }
+        model_chain = [
+            self.model_name,
+            "nex-agi/nex-n2.5-pro:free",
+        ]
 
+        model_chain = list(dict.fromkeys(model_chain))
         payload = {
-            "model": self.model_name,
+    # IMPORTANT:
+    # OpenRouter will try these models in order.
+    # If Qwen is rate-limited, Nex becomes the automatic fallback.
+            "models": model_chain,
 
             "messages": [
                 {
                     "role": "system",
                     "content": (
                         "You are the CNEST content generator. "
-                        "Return only the structured response requested. "
-                        "Never include reasoning, analysis, markdown fences, "
-                        "or commentary outside the JSON response."
+                        "Return ONLY the requested JSON object. "
+                        "Do not output reasoning, analysis, markdown, "
+                        "code fences, or commentary outside the JSON."
                     ),
                 },
                 {
@@ -658,19 +666,17 @@ class GeminiClient:
 
             "temperature": 0.3,
 
-            # Slightly larger to avoid truncated captions/JSON.
             "max_tokens": max(
                 self.max_output_tokens,
                 1600,
             ),
 
-            # IMPORTANT:
-            # Ask OpenRouter to route only to a model/provider that
-            # supports structured JSON output.
+            # Both selected free models support JSON-schema structured output.
             "response_format": _OPENROUTER_RESPONSE_SCHEMA,
 
             "provider": {
                 "require_parameters": True,
+                "allow_fallbacks": True,
             },
         }
 
@@ -770,7 +776,15 @@ class GeminiClient:
                 )
 
                 if attempt < self.retry_attempts:
-                    wait = min(60, 2 ** attempt)
+                    retry_delays = {
+                        1: 15,
+                        2: 45,
+                        3: 90,
+                    }
+                    wait = retry_delays.get(
+                        attempt,
+                        90,
+                    )
 
                     logger.info(
                         f"Retrying in {wait}s..."
