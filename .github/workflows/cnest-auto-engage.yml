@@ -42,10 +42,11 @@ jobs:
 
 
     env:
-      PYTHONUNBUFFERED: "1"
-
+      env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      OPENROUTER_MODEL: "qwen/qwen3.8-27b:free"
+      OPENROUTER_MODEL: "openrouter/free"
+      OPENROUTER_ENHANCE_NEWS: "false"
+
       FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
       FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
 
