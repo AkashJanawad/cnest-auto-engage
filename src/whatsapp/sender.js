@@ -817,10 +817,7 @@ async function main() {
 
   try {
 
-    await connectClient(
-      client,
-      120_000
-    );
+    await connectClient(client, 150_000);
 
 
     console.log(
