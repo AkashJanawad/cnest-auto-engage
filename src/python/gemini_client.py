@@ -69,6 +69,101 @@ _JSON_SCHEMA = """{
   "is_evergreen": false
 }"""
 
+_OPENROUTER_RESPONSE_SCHEMA = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "cnest_daily_post",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": [
+                        "STARTUP_NEWS",
+                        "FOUNDER_STORY",
+                        "STARTUP_LESSON",
+                        "FUNDING",
+                        "INCUBATION",
+                        "OPPORTUNITY",
+                        "INNOVATION",
+                        "TECH_TREND",
+                        "STUDENT_ENTREPRENEURSHIP",
+                        "STARTUP_TERM",
+                        "BUSINESS_LESSON",
+                        "KARNATAKA_ECOSYSTEM",
+                        "INDIA_STARTUP_ECOSYSTEM",
+                    ],
+                },
+                "headline": {
+                    "type": "string",
+                },
+                "hook": {
+                    "type": "string",
+                },
+                "summary": {
+                    "type": "string",
+                },
+                "why_it_matters": {
+                    "type": "string",
+                },
+                "takeaway": {
+                    "type": "string",
+                },
+                "poster_title": {
+                    "type": "string",
+                },
+                "poster_body": {
+                    "type": "string",
+                },
+                "whatsapp_caption": {
+                    "type": "string",
+                },
+                "hashtags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                    },
+                },
+                "source_name": {
+                    "type": "string",
+                },
+                "source_url": {
+                    "type": "string",
+                },
+                "source_date": {
+                    "type": "string",
+                },
+                "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                },
+                "is_evergreen": {
+                    "type": "boolean",
+                },
+            },
+            "required": [
+                "category",
+                "headline",
+                "hook",
+                "summary",
+                "why_it_matters",
+                "takeaway",
+                "poster_title",
+                "poster_body",
+                "whatsapp_caption",
+                "hashtags",
+                "source_name",
+                "source_url",
+                "source_date",
+                "confidence",
+                "is_evergreen",
+            ],
+            "additionalProperties": False,
+        },
+    },
+}
 
 def _news_prompt(candidates: List[Article], category: str) -> str:
     block = ""
@@ -457,7 +552,7 @@ class GeminiClient:
         api_key: str,
         model: str = "openrouter/free",
         temperature: float = 0.5,
-        max_output_tokens: int = 1200,
+        max_output_tokens: int = 1600,
         retry_attempts: int = 3,
     ):
         self.api_key = api_key
@@ -544,14 +639,39 @@ class GeminiClient:
 
         payload = {
             "model": self.model_name,
+
             "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are the CNEST content generator. "
+                        "Return only the structured response requested. "
+                        "Never include reasoning, analysis, markdown fences, "
+                        "or commentary outside the JSON response."
+                    ),
+                },
                 {
                     "role": "user",
                     "content": prompt,
-                }
+                },
             ],
-            "temperature": self.temperature,
-            "max_tokens": self.max_output_tokens,
+
+            "temperature": 0.3,
+
+            # Slightly larger to avoid truncated captions/JSON.
+            "max_tokens": max(
+                self.max_output_tokens,
+                1600,
+            ),
+
+            # IMPORTANT:
+            # Ask OpenRouter to route only to a model/provider that
+            # supports structured JSON output.
+            "response_format": _OPENROUTER_RESPONSE_SCHEMA,
+
+            "provider": {
+                "require_parameters": True,
+            },
         }
 
         for attempt in range(1, self.retry_attempts + 1):
