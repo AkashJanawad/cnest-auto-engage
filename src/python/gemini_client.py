@@ -7,6 +7,8 @@ import requests
 import logging
 import re
 import time
+import html
+import os
 from typing import List, Optional
 
 
@@ -537,81 +539,348 @@ def _normalize_response_data(
     return normalized
 
 
+# ── Local reliability layer ──────────────────────────────────────────────────
+
+# Evergreen content is local on purpose: zero API calls, zero rate-limit risk.
+# Values: (category, headline, summary, why_it_matters, takeaway)
+_LOCAL_EVERGREEN = {
+    EVERGREEN_TOPICS[0]: ("STARTUP_TERM", "Product-Market Fit: The Signal That Matters", "Product-market fit is the point where a product solves a real problem well enough that a clear group of customers wants to keep using or paying for it. It is evidence of demand, not just founder enthusiasm.", "Without real demand, adding more features or spending more on growth can simply scale the wrong idea.", "Talk to users, watch repeat usage, and look for consistent customer pull before trying to scale."),
+    EVERGREEN_TOPICS[1]: ("INCUBATION", "What a Startup Incubator Actually Does", "A startup incubator helps early founders develop an idea through mentoring, expert guidance, peer learning, networks, and access to useful startup resources. Support varies between incubators.", "Students can use an incubator to test assumptions, improve business skills, meet mentors, and build with more structure.", "Before applying, define the problem, target user, and progress you have already made."),
+    EVERGREEN_TOPICS[2]: ("STARTUP_LESSON", "Bootstrapping: Build With What You Have", "Bootstrapping means starting and growing a business mainly with the founders' own resources and revenue instead of depending immediately on outside investors.", "It pushes founders to focus on customers, costs, and early revenue while keeping greater control over decisions.", "Start small, solve one valuable problem, charge real customers when appropriate, and reinvest carefully."),
+    EVERGREEN_TOPICS[3]: ("STARTUP_TERM", "MVP: Test the Core Idea First", "A minimum viable product is the smallest usable version of a solution that lets real users test the core value. It is built to learn, not to look finished.", "A focused MVP can reveal whether users care about the problem before the team spends months building extra features.", "Choose one painful user problem, build the simplest testable solution, and collect feedback before expanding."),
+    EVERGREEN_TOPICS[4]: ("STARTUP_TERM", "Startup Equity and Cap Tables Made Simple", "Startup equity represents ownership in a company. A cap table records who owns shares or options and how that ownership changes when new equity is issued.", "Founders should understand ownership before promising equity to co-founders, employees, or investors.", "Track every ownership promise carefully and understand dilution before agreeing to a new equity deal."),
+    EVERGREEN_TOPICS[5]: ("STARTUP_LESSON", "Validate the Problem Before Building", "Idea validation means testing whether a real group of people has the problem you want to solve and whether your proposed solution creates enough value for them.", "Early validation reduces the risk of spending time on a product that people do not need.", "Interview potential users, test a simple prototype, and look for behaviour rather than polite compliments."),
+    EVERGREEN_TOPICS[6]: ("BUSINESS_LESSON", "Five Startup Risks Founders Can Control", "Common startup problems include weak customer validation, poor cash discipline, unclear distribution, team misalignment, and building too much before learning from users.", "These risks are easier to manage when founders measure them early instead of waiting for a crisis.", "Review customers, cash, distribution, team roles, and learning speed regularly and act on warning signs early."),
+    EVERGREEN_TOPICS[7]: ("STARTUP_LESSON", "Customer Interviews: Ask Better Questions", "Good customer interviews focus on real behaviour, current workarounds, frustrations, and past decisions instead of asking whether someone likes your idea.", "Behaviour-based answers give founders stronger evidence than compliments or hypothetical promises.", "Ask what the person did the last time the problem occurred, then listen for repeated pain and workarounds."),
+    EVERGREEN_TOPICS[8]: ("STARTUP_TERM", "CAC: What It Costs to Win a Customer", "Customer Acquisition Cost, or CAC, is the amount a business spends to acquire customers over a period compared with the number of new customers gained.", "A startup needs to know whether its growth method is economically sensible, not just whether sign-ups are increasing.", "Track acquisition spending and new customers consistently, then compare channels instead of chasing growth blindly."),
+    EVERGREEN_TOPICS[9]: ("STARTUP_TERM", "LTV: Understand Long-Term Customer Value", "Lifetime Value, or LTV, estimates the value a customer contributes during their relationship with a business. The exact formula depends on the business model.", "LTV helps founders think beyond the first sale and understand retention and repeat value.", "Measure retention and repeat purchasing before making major decisions based only on new-customer revenue."),
+    EVERGREEN_TOPICS[10]: ("STARTUP_TERM", "Burn Rate and Runway: Know Your Time", "Burn rate describes how quickly a startup is using cash, while runway estimates how long available cash can support the business at the current pace.", "Knowing both helps founders make hiring, spending, fundraising, and revenue decisions before cash becomes critical.", "Review cash balance and monthly net outflow regularly and plan decisions before runway becomes short."),
+    EVERGREEN_TOPICS[11]: ("STARTUP_LESSON", "What a Strong Startup Pitch Deck Explains", "A startup pitch deck should communicate the problem, target customer, solution, market context, business model, evidence of progress, team, and the specific ask.", "A clear deck forces founders to explain the business logically instead of relying only on enthusiasm.", "Make every slide answer one important question and support claims with evidence you can defend."),
+    EVERGREEN_TOPICS[12]: ("INNOVATION", "Patents: Protecting Qualifying Inventions", "A patent can provide legal protection for a qualifying invention when required conditions are met. Patentability, filing strategy, scope, and costs depend on the invention and jurisdiction.", "Technology founders should think about intellectual property before publicly disclosing an invention or signing major deals.", "Document the invention and seek qualified patent guidance before important filing or disclosure decisions."),
+    EVERGREEN_TOPICS[13]: ("FUNDING", "Pre-Seed, Seed and Series A Explained", "Funding-stage labels describe broad phases of startup development. Pre-seed often supports early validation, seed supports building and proving the business, and Series A usually expects stronger evidence of a repeatable growth opportunity.", "Understanding the stage helps founders approach investors with evidence appropriate to the maturity of the startup.", "Raise for a clear milestone, not simply because a funding round sounds like the next step."),
+    EVERGREEN_TOPICS[14]: ("FUNDING", "How Venture Capital Thinks About Startups", "Venture capital investors typically examine the problem, market, team, product, evidence of demand, business model, and potential for significant growth before deciding whether a startup fits their strategy.", "Founders prepare better when they understand that investors evaluate both the opportunity and the evidence behind it.", "Build proof around customers, product, and execution before focusing on fundraising language."),
+    EVERGREEN_TOPICS[15]: ("INDIA_STARTUP_ECOSYSTEM", "DPIIT Startup Recognition: Know the Basics", "DPIIT Startup Recognition is an official Startup India recognition available to eligible entities. Eligibility, benefits, and application requirements can change over time.", "Eligible founders may gain access to startup-specific programmes or benefits, but they should rely on current official rules.", "Check the latest eligibility and application details on the official Startup India portal before applying."),
+    EVERGREEN_TOPICS[16]: ("INDIA_STARTUP_ECOSYSTEM", "Startup India: Use the Official Ecosystem", "Startup India is a Government of India initiative that brings together startup information, recognition pathways, programmes, resources, and ecosystem support. Specific benefits depend on current rules and eligibility.", "Student founders can use official information to understand available support instead of depending only on social-media claims.", "Use the official Startup India portal to verify current programmes, eligibility, and application steps."),
+    EVERGREEN_TOPICS[17]: ("STUDENT_ENTREPRENEURSHIP", "Hackathons: Solve First, Impress Second", "A strong startup hackathon entry usually begins with a clearly defined problem, a focused prototype, evidence that the solution is useful, and a simple explanation of how it can grow.", "Teams often lose clarity when they add too many features instead of proving one important use case.", "Build one convincing end-to-end flow, test it, and make the demo easy for judges to understand."),
+    EVERGREEN_TOPICS[18]: ("TECH_TREND", "Deep Tech: Innovation Built on Hard Science", "Deep-tech startups build around significant scientific or engineering advances, often requiring longer development, specialised talent, testing, and technical validation.", "Students working in AI, robotics, biotech, materials, electronics, or similar fields can turn technical research into startup opportunities.", "Start with a technically meaningful problem and validate both the science and the customer need."),
+    EVERGREEN_TOPICS[19]: ("INDIA_STARTUP_ECOSYSTEM", "Company Registration: Budget Before You File", "Company registration costs in India vary with entity type, state, filing choices, professional support, and current government fees. A single fixed price should not be assumed.", "Choosing the wrong legal structure or budgeting only for filing fees can create avoidable problems later.", "Compare suitable entity types and verify current official fees and compliance requirements before registering."),
+    EVERGREEN_TOPICS[20]: ("STARTUP_LESSON", "Why Co-Founder Agreements Matter Early", "A co-founder agreement records expectations such as roles, ownership, decision-making, responsibilities, departures, and how major disagreements will be handled.", "Early clarity can reduce confusion when the startup begins to face money, ownership, or workload decisions.", "Discuss difficult scenarios while the relationship is healthy and document the agreement with appropriate professional advice."),
+    EVERGREEN_TOPICS[21]: ("STARTUP_TERM", "ESOPs: Ownership Incentives for Employees", "Employee stock options can give eligible employees the right to acquire company shares under defined terms. Vesting, exercise rules, tax treatment, and plan design depend on the company and applicable law.", "Startups often use equity-based incentives to align long-term employee and company interests.", "Understand vesting, exercise conditions, dilution, and tax implications before treating an ESOP grant like cash compensation."),
+    EVERGREEN_TOPICS[22]: ("BUSINESS_LESSON", "Growth Hacking: Fast Experiments, Real Metrics", "Growth hacking is a disciplined process of running small experiments across product, marketing, onboarding, and distribution to discover repeatable ways to grow.", "The useful part is rapid learning from measurable experiments, not random viral tricks.", "Choose one growth bottleneck, run one measurable experiment, and keep only what produces repeatable results."),
+    EVERGREEN_TOPICS[23]: ("STARTUP_TERM", "Startup Pivot: Change Direction, Keep Learning", "A pivot is a meaningful change in a startup's product, customer, business model, or strategy after evidence shows that the current approach is not working well enough.", "Changing direction can be rational when it is based on evidence rather than panic or boredom.", "Identify what your experiments disproved, preserve what still works, and test the new direction with clear success criteria."),
+    EVERGREEN_TOPICS[24]: ("STARTUP_TERM", "Moat: Why Your Advantage Must Be Hard to Copy", "A business moat is a durable advantage that makes it harder for competitors to copy or replace a company's value. It can come from technology, data, distribution, brand, network effects, cost, or other defensible strengths.", "A useful product can attract competitors, so founders should understand what can become stronger as the company grows.", "Ask what your startup can build over time that a well-funded competitor cannot reproduce quickly."),
+    EVERGREEN_TOPICS[25]: ("FUNDING", "Angel Investors: Early Capital Plus Experience", "Angel investors are individuals who invest their own money in startups, often at early stages. Their interests, cheque sizes, involvement, and investment criteria vary widely.", "The right investor relationship can bring useful experience and networks alongside capital.", "Approach investors whose interests fit your startup and be ready to explain the problem, evidence, team, and use of funds."),
+    EVERGREEN_TOPICS[26]: ("STUDENT_ENTREPRENEURSHIP", "Building a Founding Team That Can Execute", "A founding team works best when members bring complementary skills, share commitment to the problem, communicate openly, and understand who owns each major responsibility.", "Skill gaps and unclear responsibility become expensive when a startup moves from an idea to real customers.", "Choose co-founders for complementary ability, trust, and working style, not only friendship."),
+    EVERGREEN_TOPICS[27]: ("FUNDING", "Term Sheets: Understand the Deal Before Signing", "A term sheet summarises important proposed investment terms such as valuation, ownership, investor rights, governance, and other deal conditions before final legal documents are completed.", "Two investment offers with similar headline amounts can have very different effects on founders and the company.", "Read every major economic and control term carefully and obtain appropriate professional advice before signing."),
+    EVERGREEN_TOPICS[28]: ("INCUBATION", "Incubator vs Accelerator: Know the Difference", "Incubators generally help very early ideas develop through guidance and resources, while accelerators usually run more time-bound programmes aimed at helping selected startups progress quickly. Programmes vary widely.", "Choosing support that matches your startup stage is more useful than applying to every programme available.", "Compare programme stage, duration, support, expectations, and eligibility before applying."),
+    EVERGREEN_TOPICS[29]: ("INDIA_STARTUP_ECOSYSTEM", "Using the NASSCOM Startup Ecosystem", "NASSCOM supports India's technology ecosystem through initiatives, networks, events, knowledge, and startup-focused programmes. Available programmes and application routes can change.", "Technology founders can use established ecosystem networks to learn, connect, and discover relevant opportunities.", "Check NASSCOM's current official startup programmes and eligibility before planning an application."),
+}
+
+_VALID_CATEGORIES = {
+    "STARTUP_NEWS", "FOUNDER_STORY", "STARTUP_LESSON", "FUNDING",
+    "INCUBATION", "OPPORTUNITY", "INNOVATION", "TECH_TREND",
+    "STUDENT_ENTREPRENEURSHIP", "STARTUP_TERM", "BUSINESS_LESSON",
+    "KARNATAKA_ECOSYSTEM", "INDIA_STARTUP_ECOSYSTEM",
+}
+
+_CATEGORY_EMOJI = {
+    "STARTUP_NEWS": "🚀", "FOUNDER_STORY": "👤", "STARTUP_LESSON": "📚",
+    "FUNDING": "💰", "INCUBATION": "🏢", "OPPORTUNITY": "🎯",
+    "INNOVATION": "💡", "TECH_TREND": "⚙️", "STUDENT_ENTREPRENEURSHIP": "🎓",
+    "STARTUP_TERM": "📘", "BUSINESS_LESSON": "🧠",
+    "KARNATAKA_ECOSYSTEM": "📍", "INDIA_STARTUP_ECOSYSTEM": "🇮🇳",
+}
+
+
+def _plain(value) -> str:
+    text = "" if value is None else str(value)
+    text = html.unescape(text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _category(value: str, fallback: str = "STARTUP_NEWS") -> str:
+    value = _plain(value).upper().replace(" ", "_")
+    if value in _VALID_CATEGORIES:
+        return value
+    fallback = _plain(fallback).upper().replace(" ", "_")
+    return fallback if fallback in _VALID_CATEGORIES else "STARTUP_NEWS"
+
+
+def _chars(text: str, limit: int) -> str:
+    text = _plain(text)
+    if len(text) <= limit:
+        return text
+    cut = text[: max(1, limit - 1)].rsplit(" ", 1)[0].strip()
+    return (cut or text[: max(1, limit - 1)]).rstrip(" ,.;:-") + "…"
+
+
+def _words(text: str, limit: int) -> str:
+    words = _plain(text).split()
+    if len(words) <= limit:
+        return " ".join(words)
+    return " ".join(words[:limit]).rstrip(" ,.;:-") + "…"
+
+
+def _first_sentences(text: str, count: int = 2) -> str:
+    text = _plain(text)
+    if not text:
+        return ""
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", text) if p.strip()]
+    return " ".join(parts[:count]) if parts else text
+
+
+def _tags(category: str, evergreen: bool) -> List[str]:
+    base = ["#CNEST", "#StartupLearning", "#Entrepreneurship"] if evergreen else ["#CNEST", "#Startups", "#Innovation"]
+    extra = {
+        "FUNDING": ["#StartupFunding"], "INCUBATION": ["#Incubation"],
+        "TECH_TREND": ["#Technology"], "STUDENT_ENTREPRENEURSHIP": ["#StudentFounders"],
+        "INDIA_STARTUP_ECOSYSTEM": ["#StartupIndia"], "KARNATAKA_ECOSYSTEM": ["#KarnatakaStartups"],
+    }.get(category, [])
+    return list(dict.fromkeys(base + extra))[:6]
+
+
+def _caption(data: dict, evergreen: bool) -> str:
+    title = _plain(data.get("headline"))
+    summary = _plain(data.get("summary"))
+    why = _plain(data.get("why_it_matters"))
+    takeaway = _plain(data.get("takeaway"))
+    category = _category(data.get("category"))
+    if evergreen:
+        parts = ["📚 *CNEST Learning Corner*", "", f"*{title}*", "", summary, "", "💡 *Why founders must know this:*", why, "", "🎯 *Key takeaway:*", takeaway]
+    else:
+        parts = [f"{_CATEGORY_EMOJI.get(category, '🚀')} *CNEST Daily Insight*", "", f"*{title}*", "", summary, "", "💡 *Why it matters:*", why, "", "🎯 *Takeaway:*", takeaway]
+        if _plain(data.get("source_name")):
+            parts += ["", f"🔗 Source: {_plain(data.get('source_name'))}"]
+        if _plain(data.get("source_url")):
+            parts.append(_plain(data.get("source_url")))
+    if data.get("hashtags"):
+        parts += ["", " ".join(str(x) for x in data["hashtags"][:6])]
+    return "\n".join(parts).strip()
+
+
+def _make_content(data: dict) -> Optional[GeminiContent]:
+    try:
+        content = GeminiContent.from_dict(data)
+        if content.validate():
+            return content
+        logger.error("Local content validation failed | headline=%s summary=%s", bool(data.get("headline")), bool(data.get("summary")))
+    except Exception as exc:
+        logger.error("Could not build GeminiContent: %s", exc)
+    return None
+
+
 # ── Client ────────────────────────────────────────────────────────────────────
 
 class GeminiClient:
-    """
-    OpenRouter-backed LLM client.
-
-    The class name is intentionally kept as GeminiClient for compatibility
-    with the existing CNEST AutoEngage pipeline.
-    """
+    """API-optional content engine. Legacy class name kept for compatibility."""
 
     def __init__(
         self,
         api_key: str,
         model: str = "openrouter/free",
-        temperature: float = 0.5,
-        max_output_tokens: int = 1600,
-        retry_attempts: int = 3,
+        temperature: float = 0.3,
+        max_output_tokens: int = 500,
+        retry_attempts: int = 1,
     ):
-        self.api_key = api_key
-        self.model_name = model
+        self.api_key = (api_key or "").strip()
+        self.model_name = (model or "openrouter/free").strip()
         self.temperature = temperature
         self.max_output_tokens = max_output_tokens
-        self.retry_attempts = retry_attempts
-
+        self.retry_attempts = retry_attempts  # retained for compatibility; production uses one attempt
         self.endpoint = "https://openrouter.ai/api/v1/chat/completions"
-
-        logger.info(f"OpenRouter client ready | model={model}")
-
-    def generate_from_articles(
-        self,
-        candidates: List[Article],
-        preferred_category: str,
-    ) -> Optional[GeminiContent]:
-        prompt = _news_prompt(candidates, preferred_category)
-
-        # Keep source fallback tied to retrieved articles only. The LLM may
-        # choose a different candidate, so use the first ranked article only as
-        # a last-resort metadata fallback, never as generated factual copy.
-        # Never guess source metadata when multiple articles were supplied.
-        # If exactly one article is present, its source metadata is safe to use
-        # as a formatting fallback because there is no ambiguity.
-        fallback = candidates[0] if len(candidates) == 1 else None
-        return self._call(
-            prompt,
-            preferred_category=preferred_category,
-            fallback_source_name=(fallback.source_name if fallback else ""),
-            fallback_source_url=(fallback.url if fallback else ""),
-            fallback_source_date=(str(fallback.published_at or "") if fallback else ""),
-            evergreen=False,
+        self.enable_news_enhancement = os.getenv("OPENROUTER_ENHANCE_NEWS", "true").strip().lower() not in {"0", "false", "no", "off"}
+        logger.info(
+            "CNEST content engine ready | OpenRouter=%s | news enhancement=%s | evergreen=LOCAL",
+            self.model_name, self.enable_news_enhancement,
         )
 
-    def generate_evergreen(
-        self,
-        topic: str,
-        preferred_category: str,
-    ) -> Optional[GeminiContent]:
-        prompt = _evergreen_prompt(topic, preferred_category)
-        return self._call(
-            prompt,
-            preferred_category=preferred_category,
-            fallback_source_name="CNEST Learning Corner",
-            fallback_source_url="",
-            fallback_source_date="",
-            evergreen=True,
-        )
+    def generate_from_articles(self, candidates: List[Article], preferred_category: str) -> Optional[GeminiContent]:
+        if not candidates:
+            logger.warning("No article candidates supplied.")
+            return None
+
+        article = max(candidates, key=lambda a: float(getattr(a, "relevance_score", 0.0) or 0.0))
+        title = _plain(getattr(article, "title", ""))
+        description = _plain(getattr(article, "description", ""))
+        source_name = _plain(getattr(article, "source_name", "")) or "Original source"
+        source_url = _plain(getattr(article, "url", ""))
+        source_date = _plain(getattr(article, "published_at", ""))
+        if not title:
+            logger.warning("Top article has no usable title; refusing to invent one.")
+            return None
+
+        category = _category(preferred_category, "STARTUP_NEWS")
+        summary = _first_sentences(description, 2) or f"{title}. Read the original source for the complete details of this update."
+        summary = _chars(summary, 520)
+        hook = _chars(_first_sentences(summary, 1) or title, 180)
+        local_why, local_takeaway = self._local_news_framing(category)
+
+        # ONE optional API attempt. Any failure immediately falls back locally.
+        insight = self._try_openrouter_news_insight(title=title, summary=summary, category=category)
+        why = _chars(_plain((insight or {}).get("why_it_matters")) or local_why, 300)
+        takeaway = _chars(_plain((insight or {}).get("takeaway")) or local_takeaway, 240)
+        if insight:
+            logger.info("Fresh-news framing enhanced by OpenRouter.")
+        else:
+            logger.info("Fresh-news post using deterministic local framing.")
+
+        poster_source = summary if len(summary.split()) >= 20 else f"{summary} {why}"
+        relevance = float(getattr(article, "relevance_score", 0.75) or 0.75)
+        data = {
+            "category": category,
+            "headline": _chars(title, 60),
+            "hook": hook,
+            "summary": summary,
+            "why_it_matters": why,
+            "takeaway": takeaway,
+            "poster_title": _words(title, 8),
+            "poster_body": _words(poster_source, 45),
+            "whatsapp_caption": "",
+            "hashtags": _tags(category, False),
+            "source_name": source_name,
+            "source_url": source_url,
+            "source_date": source_date,
+            "confidence": max(0.65, min(0.95, relevance)),
+            "is_evergreen": False,
+        }
+        data["whatsapp_caption"] = _caption(data, False)
+        content = _make_content(data)
+        if content:
+            logger.info("News content ready | [%s] %s | source=%s", category, data["headline"][:50], source_name)
+        return content
+
+    def generate_evergreen(self, topic: str, preferred_category: str) -> Optional[GeminiContent]:
+        # Intentionally ZERO OpenRouter calls.
+        logger.info("Evergreen mode: LOCAL content bank — zero API calls.")
+        item = _LOCAL_EVERGREEN.get(topic)
+        if item:
+            category, headline, summary, why, takeaway = item
+        else:
+            logger.warning("Unknown evergreen topic; using safe generic local fallback: %s", topic)
+            category = _category(preferred_category, "STARTUP_LESSON")
+            headline = _chars(topic, 60)
+            summary = "This CNEST learning topic helps student founders understand an important startup concept before applying it in a real project."
+            why = "Founders make stronger decisions when they understand the concept, test assumptions, and verify details before acting."
+            takeaway = "Use this as a starting point, then verify current details with reliable sources before making important decisions."
+
+        category = _category(category, preferred_category or "STARTUP_LESSON")
+        headline = _chars(headline, 60)
+        poster_source = summary if len(summary.split()) >= 20 else f"{summary} {why}"
+        data = {
+            "category": category,
+            "headline": headline,
+            "hook": _chars(_first_sentences(summary, 1), 180),
+            "summary": _plain(summary),
+            "why_it_matters": _plain(why),
+            "takeaway": _plain(takeaway),
+            "poster_title": _words(headline, 8),
+            "poster_body": _words(poster_source, 45),
+            "whatsapp_caption": "",
+            "hashtags": _tags(category, True),
+            "source_name": "CNEST Learning Corner",
+            "source_url": "",
+            "source_date": "",
+            "confidence": 0.95,
+            "is_evergreen": True,
+        }
+        data["whatsapp_caption"] = _caption(data, True)
+        content = _make_content(data)
+        if content:
+            logger.info("Local evergreen ready | [%s] %s", category, headline[:50])
+        return content
 
     def pick_evergreen_topic(self, used_topics: List[str]) -> str:
-        used_set = {t.lower() for t in used_topics}
-
+        used_set = {_plain(t).lower() for t in (used_topics or [])}
         for topic in EVERGREEN_TOPICS:
             if topic.lower() not in used_set:
                 return topic
-
         logger.info("All evergreen topics used — recycling from start")
         return EVERGREEN_TOPICS[0]
+
+    @staticmethod
+    def _local_news_framing(category: str):
+        mapping = {
+            "FUNDING": (
+                "For student founders, funding news is a real-world example of how startups communicate progress, market opportunity, and growth plans.",
+                "Read the original report and identify what progress or market signal made the company worth covering.",
+            ),
+            "INNOVATION": (
+                "This gives student founders a current example of how a technology or business idea is being applied to a real market problem.",
+                "Study the problem, target user, and practical value behind the innovation before focusing on the technology itself.",
+            ),
+            "TECH_TREND": (
+                "Technology trends matter when they change what founders can build, how customers behave, or how businesses operate.",
+                "Ask what real customer problem this trend solves and what evidence would show meaningful adoption.",
+            ),
+            "OPPORTUNITY": (
+                "Opportunities are most useful when founders understand eligibility, timing, expectations, and the value of participating.",
+                "Read the original source carefully and verify current requirements before applying or committing resources.",
+            ),
+            "INCUBATION": (
+                "Incubation updates can help student founders discover structured support, mentors, networks, and startup-learning opportunities.",
+                "Compare the programme with your startup stage and verify current eligibility and application details.",
+            ),
+        }
+        return mapping.get(category, (
+            "For student founders, this update is a useful current example to study through the lens of problem, customer, execution, and market evidence.",
+            "Read the original source and identify the problem, target customer, and strongest evidence behind the update.",
+        ))
+
+    def _try_openrouter_news_insight(self, *, title: str, summary: str, category: str) -> Optional[dict]:
+        if not self.enable_news_enhancement:
+            logger.info("OpenRouter news enhancement disabled; using local framing.")
+            return None
+        if not self.api_key:
+            logger.info("OpenRouter key unavailable; using local framing.")
+            return None
+
+        prompt = (
+            "Using ONLY the factual article information below, return one JSON object with exactly two string fields: "
+            "why_it_matters and takeaway. Do not add names, numbers, funding amounts, statistics, dates, products, or claims "
+            "that are not already present. Keep each field to 1-2 short sentences for Indian college students interested in startups.\n\n"
+            f"Category: {category}\nTitle: {title}\nArticle summary: {summary}\n\n"
+            'Return only: {"why_it_matters":"...","takeaway":"..."}'
+        )
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {"role": "system", "content": "Return concise JSON only. Do not expose reasoning."},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.2,
+            "max_tokens": min(max(int(self.max_output_tokens or 300), 220), 500),
+        }
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://klecnest.org/",
+            "X-Title": "CNEST AutoEngage",
+        }
+        try:
+            logger.info("OpenRouter OPTIONAL news enhancement | one attempt | model=%s", self.model_name)
+            response = requests.post(self.endpoint, headers=headers, json=payload, timeout=25)
+            if response.status_code != 200:
+                logger.warning("OpenRouter optional enhancement skipped | HTTP %s", response.status_code)
+                return None
+            result = response.json()
+            choices = result.get("choices") or []
+            if not choices or not isinstance(choices[0], dict):
+                return None
+            raw = _extract_message_text(choices[0].get("message") or {})
+            data = _parse_json(raw) if raw else None
+            if not isinstance(data, dict):
+                logger.warning("OpenRouter optional enhancement unusable; local fallback selected.")
+                return None
+            why = _plain(data.get("why_it_matters"))
+            takeaway = _plain(data.get("takeaway"))
+            if not why or not takeaway:
+                return None
+            logger.info("OpenRouter optional enhancement accepted | model=%s", result.get("model", self.model_name))
+            return {"why_it_matters": why, "takeaway": takeaway}
+        except Exception as exc:
+            logger.warning("OpenRouter optional enhancement failed: %s | local fallback selected.", exc)
+            return None
 
     def _call(
         self,
@@ -623,177 +892,6 @@ class GeminiClient:
         fallback_source_date: str = "",
         evergreen: bool = False,
     ) -> Optional[GeminiContent]:
-        """
-        Call OpenRouter Free Router with exponential backoff.
-
-        Returns GeminiContent for compatibility with existing schemas.
-        Returns None after all retries fail.
-        """
-
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://klecnest.org/",
-            "X-Title": "CNEST AutoEngage",
-        }
-        model_chain = [
-            self.model_name,
-            "nex-agi/nex-n2.5-pro:free",
-        ]
-
-        model_chain = list(dict.fromkeys(model_chain))
-        payload = {
-    # IMPORTANT:
-    # OpenRouter will try these models in order.
-    # If Qwen is rate-limited, Nex becomes the automatic fallback.
-            "models": model_chain,
-
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are the CNEST content generator. "
-                        "Return ONLY the requested JSON object. "
-                        "Do not output reasoning, analysis, markdown, "
-                        "code fences, or commentary outside the JSON."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": prompt,
-                },
-            ],
-
-            "temperature": 0.3,
-
-            "max_tokens": max(
-                self.max_output_tokens,
-                1600,
-            ),
-
-            # Both selected free models support JSON-schema structured output.
-            "response_format": _OPENROUTER_RESPONSE_SCHEMA,
-
-            "provider": {
-                "require_parameters": True,
-                "allow_fallbacks": True,
-            },
-        }
-
-        for attempt in range(1, self.retry_attempts + 1):
-            try:
-                logger.info(
-                    f"OpenRouter call attempt "
-                    f"{attempt}/{self.retry_attempts}"
-                )
-
-                response = requests.post(
-                    self.endpoint,
-                    headers=headers,
-                    json=payload,
-                    timeout=90,
-                )
-
-                if response.status_code != 200:
-                    raise RuntimeError(
-                        f"OpenRouter HTTP {response.status_code}: "
-                        f"{response.text[:500]}"
-                    )
-
-                result = response.json()
-
-                choices = result.get("choices", [])
-
-                if not choices:
-                    raise ValueError(
-                        f"OpenRouter returned no choices: {result}"
-                    )
-
-                choice = choices[0] if isinstance(choices[0], dict) else {}
-                message = choice.get("message", {})
-                raw_text = _extract_message_text(message)
-
-                # A few OpenAI-compatible providers put plain text directly on
-                # the choice object rather than inside message.content.
-                if not raw_text:
-                    direct_text = choice.get("text", "")
-                    if isinstance(direct_text, str):
-                        raw_text = direct_text.strip()
-
-                if not raw_text:
-                    finish_reason = choice.get("finish_reason", "unknown")
-                    raise ValueError(
-                        "OpenRouter returned no usable assistant text "
-                        f"(finish_reason={finish_reason})"
-                    )
-
-                logger.info(
-                    f"OpenRouter model used: "
-                    f"{result.get('model', self.model_name)}"
-                )
-
-                data = _parse_json(raw_text)
-
-                if data is None:
-                    preview = re.sub(r"\\s+", " ", raw_text).strip()[:240]
-                    raise ValueError(
-                        "Could not parse JSON from OpenRouter response "
-                        f"| preview={preview!r}"
-                    )
-
-                data = _normalize_response_data(
-                    data,
-                    preferred_category=preferred_category,
-                    fallback_source_name=fallback_source_name,
-                    fallback_source_url=fallback_source_url,
-                    fallback_source_date=fallback_source_date,
-                    evergreen=evergreen,
-                )
-
-                content = GeminiContent.from_dict(data)
-
-                if not content.validate():
-                    present = sorted(
-                        key for key, value in data.items()
-                        if value not in (None, "", [], {})
-                    )
-                    raise ValueError(
-                        "Validation failed after normalization "
-                        f"| present_fields={present}"
-                    )
-
-                logger.info(
-                    f"OpenRouter OK | "
-                    f"[{content.category}] "
-                    f"{content.headline[:50]}"
-                )
-
-                return content
-
-            except Exception as e:
-                logger.warning(
-                    f"OpenRouter attempt {attempt} failed: {e}"
-                )
-
-                if attempt < self.retry_attempts:
-                    retry_delays = {
-                        1: 15,
-                        2: 45,
-                        3: 90,
-                    }
-                    wait = retry_delays.get(
-                        attempt,
-                        90,
-                    )
-
-                    logger.info(
-                        f"Retrying in {wait}s..."
-                    )
-
-                    time.sleep(wait)
-
-        logger.error(
-            "All OpenRouter retries exhausted."
-        )
-
+        """Legacy private method retained only for compatibility."""
+        logger.warning("Legacy GeminiClient._call() invoked; public production methods no longer depend on it.")
         return None
