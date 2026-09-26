@@ -13,12 +13,9 @@ on:
           - test
           - production
 
-  # ==========================================================
-  # SCHEDULE
-  #
-  # Enable only after the GitHub runner test succeeds.
-  # ==========================================================
-
+  schedule:
+    - cron: "10 10 * * *"
+      timezone: "Asia/Kolkata"
 
 concurrency:
   group: cnest-auto-engage
