@@ -1,5 +1,7 @@
 # CNEST AutoEngage
 
+> **Current implementation:** a daily startup-word poster plus up to five linked news updates, a practical insight and a student question. The daily pipeline uses **zero AI API calls**. See [current operations and recovery guide](docs/daily-digest-operations.md) for session checkpointing, free-tier estimates and remaining live verification. The older setup/architecture notes below describe the previous Gemini-based version and are retained as historical reference for reference.
+
 **Autonomous Daily WhatsApp Startup & Innovation Update System**
 
 > Automatically delivers one high-quality startup, entrepreneurship, and innovation update to your WhatsApp Community group every morning at **10:00 AM IST** — powered by Google Gemini AI, Firebase, and GitHub Actions. **₹0/month operating cost.**
@@ -120,13 +122,13 @@ Add this **Repository Variable** (not secret — it's a chat ID, not a credentia
 Place your CNEST poster templates in `assets/templates/`:
 ```
 assets/templates/
-    template_01.jpg   (light blue)
-    template_02.jpg   (dark blue)
-    template_03.jpg   (orange neon)
-    template_04.jpg   (orange dual-box)
-    template_05.jpg   (glassmorphism)
+    Template1.png
+    Template2.png
+    Template3.png
+    Template4.png
+    Template5.png
 ```
-Commit and push. The system rotates through all 5 daily.
+Commit and push. The system chooses from all five, avoiding an immediate repeat, and preserves each image's aspect ratio. Sunday captions include a mini-quiz; Monday captions reveal its answer.
 
 ---
 

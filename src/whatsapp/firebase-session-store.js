@@ -203,41 +203,18 @@ class FirebaseRemoteStore {
     }
 
 
-    const chunksRef =
-      this._ref(
-        `generations/${generation}/chunks`
-      );
-
-
-    const snap =
-      await chunksRef.get();
-
-
-    if (
-      snap.exists()
-    ) {
-
-      const chunkMap =
-        snap.val() || {};
-
-
-      const keys =
-        Object.keys(
-          chunkMap
-        );
-
-
-      for (
-        const key
-        of keys
-      ) {
-
-        await chunksRef
-          .child(key)
-          .remove();
-      }
+    const chunksRef = this._ref(`generations/${generation}/chunks`);
+    const metadata = (await this._ref(`generations/${generation}/metadata`).get()).val();
+    // Completed generations have deterministic chunk keys. Never download an
+    // entire encrypted archive just to find the keys needed for deletion.
+    const keys = metadata?.chunk_count
+      ? Array.from({ length: metadata.chunk_count }, (_, index) => String(index + 1).padStart(4, '0'))
+      : Object.keys((await chunksRef.get()).val() || {});
+    for (let offset = 0; offset < keys.length; offset += 4) {
+      const results = await Promise.allSettled(keys.slice(offset, offset + 4).map(key => chunksRef.child(key).remove()));
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) throw failure.reason;
     }
-
 
     await this
       ._ref(
@@ -318,7 +295,7 @@ class FirebaseRemoteStore {
       );
 
 
-      return false;
+      throw error;
     }
   }
 
@@ -515,50 +492,17 @@ class FirebaseRemoteStore {
 
     try {
 
-      for (
-        let index = 0;
-        index < chunks.length;
-        index++
-      ) {
-
-        const key =
-          String(
-            index + 1
-          ).padStart(
-            4,
-            '0'
-          );
-
-
-        await this
-          ._ref(
-            `${generationBase}/chunks/${key}`
-          )
-          .set(
-            chunks[index]
-          );
-
-
-        // Don't spam all ~50 lines.
-        // Show progress every 5 chunks,
-        // plus first and final chunk.
-        if (
-          index === 0 ||
-
-          (index + 1) % 5 === 0 ||
-
-          index + 1 ===
-            chunks.length
-        ) {
-
-          this._log(
-            `Uploaded chunk ` +
-            `${index + 1}/${chunks.length}`
-          );
-
-        }
+      // Four bounded parallel writes reduce latency without increasing payload size.
+      // Await ALL writes in a batch before cleanup, even when one fails.
+      for (let offset = 0; offset < chunks.length; offset += 4) {
+        const results = await Promise.allSettled(chunks.slice(offset, offset + 4).map((chunk, index) => {
+          const key = String(offset + index + 1).padStart(4, '0');
+          return this._ref(`${generationBase}/chunks/${key}`).set(chunk);
+        }));
+        const failure = results.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
+        this._log(`Uploaded chunks ${Math.min(offset + 4, chunks.length)}/${chunks.length}`);
       }
-
 
       // ------------------------------------------------
       // Save metadata INSIDE generation

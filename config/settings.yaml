@@ -19,14 +19,14 @@ llm:
 
 content:
   freshness_hours: 72
-  min_relevance_score: 0.70
+  min_relevance_score: 0.55
   max_candidates_to_gemini: 5
   duplicate_history_days: 30
   fallback_to_evergreen: true
 
 poster:
   width: 1080
-  height: 1350
+  height: 1350  # Legacy fallback; renderer preserves each template aspect ratio.
   output_dir: "output"
   template_dir: "assets/templates"
   font_dir: "assets/fonts"
@@ -36,10 +36,8 @@ poster:
     category_size: 26
     date_size: 22
     min_size: 18
-  # Templates with dark content boxes (use white text)
-  dark_templates:
-    - "template_03.jpg"
-    - "template_04.jpg"
+  # All five new templates have light writing panels.
+  dark_templates: []
 
 whatsapp:
   session_chunk_size_kb: 256

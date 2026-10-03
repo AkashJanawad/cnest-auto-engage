@@ -24,7 +24,9 @@
 
 'use strict';
 
-const { Client, RemoteAuth } = require('whatsapp-web.js');
+const { Client } = require('whatsapp-web.js');
+const RemoteAuth = require('./durable-auth');
+const { protectSession } = require('./session-lease');
 const admin = require('firebase-admin');
 const FirebaseRemoteStore = require('./firebase-session-store');
 
@@ -191,7 +193,7 @@ function createClient() {
         });
 
 
-    return client;
+    return protectSession(client, db);
 }
 
 

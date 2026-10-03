@@ -130,8 +130,14 @@ async function finishSuccess(reason) {
 
   try {
     await client.destroy();
-  } catch {
-    // Ignore shutdown errors.
+    await initFirebase().ref('cnest-auto-engage/system').update({
+      session_checkpoint_failed: false,
+      needs_reauthentication: false,
+      last_session_checkpoint: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error('[Pairing] Final checkpoint failed:', error.message);
+    process.exit(1);
   }
 
 
@@ -344,11 +350,11 @@ setTimeout(
 
 
     await finishFailure(
-      `Timed out after 5 minutes. ${extra}`
+      `Timed out after 10 minutes. ${extra}`
     );
   },
 
-  5 * 60 * 1000
+  10 * 60 * 1000
 );
 
 

@@ -12,12 +12,14 @@ on:
           - content_generation_dry_run
           - full_dry_run
 
+permissions:
+  contents: read
+
 env:
-  GEMINI_API_KEY:                   ${{ secrets.GEMINI_API_KEY }}
   FIREBASE_DATABASE_URL:            ${{ secrets.FIREBASE_DATABASE_URL }}
   FIREBASE_SERVICE_ACCOUNT_JSON:    ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
   WHATSAPP_SESSION_ENCRYPTION_KEY:  ${{ secrets.WHATSAPP_SESSION_ENCRYPTION_KEY }}
-  WA_TARGET_CHAT_ID:                ${{ vars.WA_TEST_CHAT_ID }}
+  WA_TARGET_CHAT_ID:                ${{ vars.WA_TEST_CHAT_ID || secrets.WA_TEST_CHAT_ID }}
   DRY_RUN:                          'true'
   LOG_LEVEL:                        DEBUG
 
@@ -42,7 +44,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22.17.0'
           cache: 'npm'
 
       - name: Install Node dependencies
@@ -52,6 +54,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-dejavu fonts-dejavu-core
+
+      - name: Run offline sender tests
+        run: node --test tests/test_sender.cjs
 
       # ── Unit tests (always run) ────────────────────────────────────────────
       - name: Run Python unit tests
@@ -77,7 +82,11 @@ jobs:
         if: inputs.test_scope == 'full_dry_run'
         run: |
           echo "DRY_RUN=true means WhatsApp message will NOT be sent."
-          DRY_RUN=true node src/whatsapp/sender.js
+          if [ -f output/today_post.json ]; then
+            DRY_RUN=true node src/whatsapp/sender.js
+          else
+            echo "No handoff: system disabled or no eligible run."
+          fi
 
       - name: Clean up
         if: always()

@@ -2,7 +2,7 @@
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 
 import firebase_admin
@@ -112,11 +112,13 @@ class FirebaseClient:
     # ── History & Deduplication ───────────────────────────────────────────────
 
     def get_recent_fingerprints(self, days: int = 30) -> List[str]:
-        history = self.get("history") or {}
+        history = self._ref("history").get() or {}
         if not isinstance(history, dict):
             return []
-        return [v.get("fingerprint", "") for v in history.values()
-                if isinstance(v, dict) and v.get("fingerprint")]
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+        return [v["fingerprint"] for v in history.values()
+                if isinstance(v, dict) and v.get("fingerprint")
+                and str(v.get("date") or v.get("recorded_at") or "")[:10] >= cutoff]
 
     def add_fingerprint(self, fingerprint: str, metadata: dict) -> bool:
         metadata = {**metadata, "fingerprint": fingerprint,

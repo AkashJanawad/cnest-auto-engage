@@ -678,14 +678,13 @@ async function main() {
 
         client.destroy(),
 
-        sleep(
-          10_000
-        ),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Session checkpoint timed out')), 600_000)),
 
       ]);
 
-    } catch {
-      // ignore
+    } catch (error) {
+      console.error('[Discovery] Session checkpoint failed:', error.message);
+      process.exitCode = 1;
     }
 
 

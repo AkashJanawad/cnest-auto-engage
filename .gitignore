@@ -31,6 +31,7 @@ session*.enc
 # Output (generated daily, not versioned)
 output/*.png
 output/*.jpg
+output/word-previews/
 output/today_post.json
 logs/
 *.log

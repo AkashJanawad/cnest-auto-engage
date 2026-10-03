@@ -1,5 +1,6 @@
 """Tests for the relevance scoring engine."""
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -10,7 +11,7 @@ from src.python.relevance import score_article, rank_articles
 def _art(title, desc="", source="TestSource", url="https://example.com/test"):
     return Article(
         title=title, description=desc, source_name=source, url=url,
-        published_at="2026-09-25T05:00:00Z",
+        published_at=datetime.now(timezone.utc).isoformat(),
     )
 
 
@@ -49,7 +50,7 @@ def test_old_article_reduced_freshness():
     score = score_article(art, source_credibility=0.9, freshness_hours=72)
     # Freshness = 0, so overall score should be noticeably lower
     fresh_art = _art("Indian startup gets seed funding", "Good startup news")
-    fresh_art.published_at = "2026-09-25T05:00:00Z"
+    fresh_art.published_at = datetime.now(timezone.utc).isoformat()
     fresh_score = score_article(fresh_art, source_credibility=0.9, freshness_hours=72)
     assert score < fresh_score, "Old article should score lower than fresh one"
 
@@ -91,6 +92,6 @@ def test_rank_applies_min_score_filter():
 
 def test_rank_uses_credibility_map():
     art = _art("Startup news", "Indian startup funding round")
-    ranked_high = rank_articles([art], source_credibility_map={"TestSource": 1.0}, min_score=0.0)
+    high_score = score_article(art, source_credibility=1.0)
     ranked_low  = rank_articles([art], source_credibility_map={"TestSource": 0.0}, min_score=0.0)
-    assert ranked_high[0].relevance_score >= ranked_low[0].relevance_score
+    assert high_score > ranked_low[0].relevance_score

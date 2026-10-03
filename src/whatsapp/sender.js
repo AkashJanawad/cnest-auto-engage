@@ -1,1225 +1,178 @@
-/**
- * CNEST AutoEngage — Reliable WhatsApp Sender
- *
- * Modes:
- *
- *   node src/whatsapp/sender.js
- *       Production/default mode.
- *       Respects DRY_RUN.
- *
- *   node src/whatsapp/sender.js --test
- *       Sends poster ONLY to WA_TEST_CHAT_ID.
- *
- *   node src/whatsapp/sender.js --test --probe
- *       Sends a tiny TEXT message to WA_TEST_CHAT_ID.
- *       Used to verify WhatsApp transmission + ACK before testing media.
- *
- * IMPORTANT:
- * sendMessage() returning a Message object is NOT considered success.
- *
- * Success requires:
- *      WhatsApp ACK >= 1
- *
- * ACK meanings:
- *   -1 = error
- *    0 = pending
- *    1 = received by WhatsApp server
- *    2 = delivered to device
- *    3 = read
- *    4 = played
- */
-
+/** Daily sender: one atomic claim, server ACK, and a durable session checkpoint. */
 'use strict';
-
 require('dotenv').config();
-
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('crypto');
+const { MessageMedia } = require('whatsapp-web.js');
+const { createClient, connectClient, initFirebase } = require('./client');
 
-const {
-  MessageMedia,
-} = require('whatsapp-web.js');
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const getToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const getMessageId = message => message?.id?._serialized || message?.id?.id || '';
+const BLOCKED = new Set(['sent', 'sending', 'send_unverified']);
 
-const {
-  createClient,
-  connectClient,
-  initFirebase,
-} = require('./client');
-
-
-// ============================================================
-// CONFIG
-// ============================================================
-
-const ACK_TIMEOUT_MS =
-  60_000;
-
-const SEND_TIMEOUT_MS =
-  90_000;
-
-const POST_SEND_GRACE_MS =
-  5_000;
-
-
-// ============================================================
-// HELPERS
-// ============================================================
-
-function sleep(ms) {
-
-  return new Promise(
-    resolve =>
-      setTimeout(resolve, ms)
-  );
-}
-
-
-function getToday() {
-
-  return new Date()
-    .toLocaleDateString(
-      'en-CA',
-      {
-        timeZone:
-          'Asia/Kolkata',
-      }
-    );
-}
-
-
-function isTestMode() {
-
-  return process.argv.includes(
-    '--test'
-  );
-}
-
-
-function isProbeMode() {
-
-  return process.argv.includes(
-    '--probe'
-  );
-}
-
-
-function getMessageId(message) {
-
-  return (
-    message?.id?._serialized ||
-    message?.id?.id ||
-    ''
-  );
-}
-
-
-function withTimeout(
-  promise,
-  timeoutMs,
-  message
-) {
-
-  return Promise.race([
-
-    promise,
-
-    new Promise(
-      (_, reject) => {
-
-        setTimeout(
-          () => {
-            reject(
-              new Error(message)
-            );
-          },
-          timeoutMs
-        );
-      }
-    ),
-
-  ]);
-}
-
-
-// ============================================================
-// FIREBASE UPDATE
-// ============================================================
-
-async function updateFirebase(
-  status,
-  extra = {}
-) {
-
+async function withTimeout(promise, ms, message) {
+  let timer;
   try {
-
-    const db =
-      initFirebase();
-
-    const today =
-      getToday();
-
-
-    await db
-      .ref(
-        `cnest-auto-engage/posts/${today}`
-      )
-      .update({
-
-        status,
-
-        updated_at:
-          new Date()
-            .toISOString(),
-
-        ...extra,
-
-      });
-
-
-  } catch (error) {
-
-    console.error(
-      '[Sender] Firebase update failed:',
-      error.message
-    );
-  }
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    })]);
+  } finally { clearTimeout(timer); }
 }
 
-
-// ============================================================
-// SEND + VERIFY ACK
-// ============================================================
-
-async function sendAndVerify(
-  client,
-  targetChatId,
-  content,
-  options = {}
-) {
-
-  /*
-   * whatsapp-web.js can return a Message ID before
-   * WhatsApp actually accepts the message.
-   *
-   * Therefore:
-   *
-   * sendMessage()
-   *      ↓
-   * returned ID
-   *      ↓
-   * wait for message_ack
-   *      ↓
-   * ACK >= 1
-   *      ↓
-   * VERIFIED SUCCESS
-   */
-
-  const ackCache =
-    new Map();
-
-
-  let targetMessageId =
-    null;
-
-
-  let resolveAck;
-  let rejectAck;
-
-
-  const ackPromise =
-    new Promise(
-      (resolve, reject) => {
-
-        resolveAck =
-          resolve;
-
-        rejectAck =
-          reject;
-      }
-    );
-
-
-  const onAck =
-    (message, ack) => {
-
-      const id =
-        getMessageId(
-          message
-        );
-
-
-      if (!id) {
-        return;
-      }
-
-
-      const numericAck =
-        Number(ack);
-
-
-      const previous =
-        ackCache.get(id);
-
-
-      if (
-        previous === undefined ||
-        numericAck > previous
-      ) {
-
-        ackCache.set(
-          id,
-          numericAck
-        );
-      }
-
-
-      /*
-       * We may receive ACK before sendMessage()
-       * finishes returning its Message object.
-       *
-       * So all ACKs are cached above.
-       */
-      if (
-        !targetMessageId ||
-        id !== targetMessageId
-      ) {
-
-        return;
-      }
-
-
-      console.log(
-        `[Sender] WhatsApp ACK ${numericAck} for ${id}`
-      );
-
-
-      if (
-        numericAck === -1
-      ) {
-
-        rejectAck(
-          new Error(
-            `WhatsApp returned ACK_ERROR for ${id}`
-          )
-        );
-
-        return;
-      }
-
-
-      if (
-        numericAck >= 1
-      ) {
-
-        resolveAck(
-          numericAck
-        );
-      }
-    };
-
-
-  client.on(
-    'message_ack',
-    onAck
-  );
-
-
+async function sendAndVerify(client, target, content, options = {}, timeouts = {}) {
+  const cache = new Map();
+  let id, accept, fail;
+  const ackPromise = new Promise((resolve, reject) => { accept = resolve; fail = reject; });
+  // An ACK_ERROR may precede the await below.
+  ackPromise.catch(() => {});
+  const onAck = (message, value) => {
+    const key = getMessageId(message);
+    const ack = Number(value);
+    if (!key) return;
+    cache.set(key, ack);
+    if (key !== id) return;
+    if (ack === -1) fail(new Error('WhatsApp ACK_ERROR'));
+    else if (ack >= 1) accept(ack);
+  };
+  client.on('message_ack', onAck);
   try {
-
-    // --------------------------------------------------------
-    // SEND
-    // --------------------------------------------------------
-
-    console.log(
-      '[Sender] Calling WhatsApp sendMessage()...'
-    );
-
-
-    const sentMessage =
-      await withTimeout(
-
-        client.sendMessage(
-          targetChatId,
-          content,
-          {
-            ...options,
-
-            /*
-             * Avoid an unnecessary sendSeen() call.
-             */
-            sendSeen:
-              false,
-
-            /*
-             * Tell whatsapp-web.js to wait for its own
-             * send operation where supported.
-             */
-            waitUntilMsgSent:
-              true,
-          }
-        ),
-
-        SEND_TIMEOUT_MS,
-
-        `sendMessage() did not complete within ${
-          SEND_TIMEOUT_MS / 1000
-        } seconds.`
-      );
-
-
-    if (
-      !sentMessage
-    ) {
-
-      throw new Error(
-        'sendMessage() returned no Message object.'
-      );
-    }
-
-
-    targetMessageId =
-      getMessageId(
-        sentMessage
-      );
-
-
-    if (
-      !targetMessageId
-    ) {
-
-      throw new Error(
-        'WhatsApp returned a message without a usable ID.'
-      );
-    }
-
-
-    console.log(
-      '[Sender] SEND-RETURNED:',
-      targetMessageId
-    );
-
-
-    console.log(
-      '[Sender] Initial ACK:',
-      sentMessage.ack
-    );
-
-
-    // --------------------------------------------------------
-    // Maybe sendMessage returned an already-acknowledged msg
-    // --------------------------------------------------------
-
-    const directAck =
-      Number(
-        sentMessage.ack
-      );
-
-
-    if (
-      Number.isFinite(
-        directAck
-      ) &&
-      directAck >= 1
-    ) {
-
-      console.log(
-        `[Sender] ✅ Already acknowledged by WhatsApp. ACK=${directAck}`
-      );
-
-
-      return {
-        message:
-          sentMessage,
-
-        messageId:
-          targetMessageId,
-
-        ack:
-          directAck,
-      };
-    }
-
-
-    // --------------------------------------------------------
-    // Maybe ACK happened before sendMessage() returned
-    // --------------------------------------------------------
-
-    const cachedAck =
-      ackCache.get(
-        targetMessageId
-      );
-
-
-    if (
-      cachedAck === -1
-    ) {
-
-      throw new Error(
-        'WhatsApp returned ACK_ERROR.'
-      );
-    }
-
-
-    if (
-      cachedAck !== undefined &&
-      cachedAck >= 1
-    ) {
-
-      console.log(
-        `[Sender] ✅ Cached WhatsApp ACK received: ${cachedAck}`
-      );
-
-
-      return {
-        message:
-          sentMessage,
-
-        messageId:
-          targetMessageId,
-
-        ack:
-          cachedAck,
-      };
-    }
-
-
-    // --------------------------------------------------------
-    // WAIT FOR REAL ACK
-    // --------------------------------------------------------
-
-    console.log(
-      `[Sender] Waiting up to ${
-        ACK_TIMEOUT_MS / 1000
-      } seconds for WhatsApp ACK >= 1...`
-    );
-
-
-    const ack =
-      await withTimeout(
-
-        ackPromise,
-
-        ACK_TIMEOUT_MS,
-
-        'SEND_UNVERIFIED: sendMessage() returned an ID, but WhatsApp never acknowledged it.'
-      );
-
-
-    console.log(
-      `[Sender] ✅ WhatsApp accepted the message. ACK=${ack}`
-    );
-
-
-    return {
-      message:
-        sentMessage,
-
-      messageId:
-        targetMessageId,
-
-      ack,
-    };
-
-
-  } finally {
-
-    client.off(
-      'message_ack',
-      onAck
-    );
-  }
+    const message = await withTimeout(client.sendMessage(target, content, {
+      ...options, sendSeen: false, waitUntilMsgSent: true,
+    }), timeouts.send || 90000, 'SEND_UNVERIFIED: send timed out; do not automatically retry.');
+    id = getMessageId(message);
+    if (!id) throw new Error('SEND_UNVERIFIED: no message ID returned.');
+    const initial = Number(message.ack);
+    const cached = cache.get(id);
+    if (initial === -1 || cached === -1) throw new Error('WhatsApp ACK_ERROR');
+    const ack = cached >= 1 ? cached : initial >= 1 ? initial : await withTimeout(
+      ackPromise, timeouts.ack || 60000, 'SEND_UNVERIFIED: no server acknowledgment; check the group before retrying.');
+    // ACK >= 1 proves server acceptance, NOT recipient decryption or readability.
+    return { messageId: id, ack };
+  } finally { client.off('message_ack', onAck); }
 }
 
+function validatePost(post, today) {
+  if (post.date !== today) throw new Error('STALE_POST: handoff date is not today in IST.');
+  if (!post.poster_path || !post.caption) throw new Error('Invalid handoff: poster and caption required.');
+  const root = path.resolve('output') + path.sep;
+  const poster = path.resolve(post.poster_path);
+  if (!poster.startsWith(root) || !fs.existsSync(poster)) throw new Error('Poster must exist inside output/.');
+}
 
-// ============================================================
-// MAIN
-// ============================================================
+function claimPost(current, owner, now) {
+  if (BLOCKED.has(current?.status)) return;
+  return { ...(current || {}), status: 'sending', send_owner: owner, send_started_at: now };
+}
 
 async function main() {
-
-  console.log(
-    '='.repeat(60)
-  );
-
-  console.log(
-    'CNEST AutoEngage — Reliable WhatsApp Sender'
-  );
-
-  console.log(
-    '='.repeat(60)
-  );
-
-
-  const testMode =
-    isTestMode();
-
-  const probeMode =
-    isProbeMode();
-
-
-  // ----------------------------------------------------------
-  // Safety
-  // ----------------------------------------------------------
-
-  if (
-    probeMode &&
-    !testMode
-  ) {
-
-    console.error(
-      '[Sender] --probe is allowed only together with --test.'
-    );
-
-    process.exit(1);
-  }
-
-
-  if (
-    testMode
-  ) {
-
-    console.log(
-      '[Sender] 🧪 TEST MODE ENABLED'
-    );
-  }
-
-
-  if (
-    probeMode
-  ) {
-
-    console.log(
-      '[Sender] 🔬 TEXT PROBE MODE ENABLED'
-    );
-  }
-
-
-  // ==========================================================
-  // DESTINATION
-  // ==========================================================
-
-  let targetChatId;
-
-
-  if (
-    testMode
-  ) {
-
-    targetChatId =
-      process.env.WA_TEST_CHAT_ID;
-
-
-    if (
-      !targetChatId
-    ) {
-
-      console.error(
-        '[Sender] WA_TEST_CHAT_ID is not configured.'
-      );
-
-      process.exit(1);
-    }
-
-
-  } else {
-
-    targetChatId =
-      process.env.WA_TARGET_CHAT_ID;
-
-
-    if (
-      !targetChatId
-    ) {
-
-      console.error(
-        '[Sender] WA_TARGET_CHAT_ID is not configured.'
-      );
-
-      process.exit(1);
-    }
-  }
-
-
-  console.log(
-    '[Sender] Target Chat ID:',
-    targetChatId
-  );
-
-
-  // ----------------------------------------------------------
-  // Safety: test != production
-  // ----------------------------------------------------------
-
-  if (
-    testMode &&
-    process.env.WA_TARGET_CHAT_ID &&
-    process.env.WA_TARGET_CHAT_ID ===
-      targetChatId
-  ) {
-
-    console.error(
-      '[Sender] SAFETY BLOCK: Test and production IDs are identical.'
-    );
-
-    process.exit(1);
-  }
-
-
-  // ==========================================================
-  // READ POST
-  // ==========================================================
-
-  let postData =
-    null;
-
-
-  if (
-    !probeMode
-  ) {
-
-    const handoffPath =
-      path.resolve(
-        'output',
-        'today_post.json'
-      );
-
-
-    if (
-      !fs.existsSync(
-        handoffPath
-      )
-    ) {
-
-      console.error(
-        '[Sender] today_post.json not found:',
-        handoffPath
-      );
-
-      process.exit(1);
-    }
-
-
-    try {
-
-      postData =
-        JSON.parse(
-          fs.readFileSync(
-            handoffPath,
-            'utf8'
-          )
-        );
-
-    } catch (error) {
-
-      console.error(
-        '[Sender] Invalid today_post.json:',
-        error.message
-      );
-
-      process.exit(1);
-    }
-
-
-    if (
-      !postData.poster_path ||
-      !postData.caption
-    ) {
-
-      console.error(
-        '[Sender] today_post.json is missing poster_path or caption.'
-      );
-
-      process.exit(1);
-    }
-
-
-    if (
-      !fs.existsSync(
-        postData.poster_path
-      )
-    ) {
-
-      console.error(
-        '[Sender] Poster file does not exist:',
-        postData.poster_path
-      );
-
-      process.exit(1);
-    }
-  }
-
-
-  // ==========================================================
-  // PRODUCTION DRY-RUN
-  // ==========================================================
-
-  const productionDryRun =
-    !probeMode &&
-    (
-      postData?.dry_run === true ||
-      process.env.DRY_RUN ===
-        'true'
-    );
-
-
-  if (
-    !testMode &&
-    productionDryRun
-  ) {
-
-    console.log(
-      '[Sender] ===== DRY RUN MODE ====='
-    );
-
-    console.log(
-      '[Sender] Would send to:',
-      targetChatId
-    );
-
-    console.log(
-      '[Sender] Poster:',
-      postData.poster_path
-    );
-
-
-    await updateFirebase(
-      'generated',
-      {
-        dry_run_completed_at:
-          new Date()
-            .toISOString(),
-      }
-    );
-
-
-    console.log(
-      '[Sender] Dry run complete.'
-    );
-
+  const test = process.argv.includes('--test');
+  const probe = process.argv.includes('--probe');
+  if (probe && !test) throw new Error('--probe requires --test.');
+  const target = test ? process.env.WA_TEST_CHAT_ID : process.env.WA_TARGET_CHAT_ID;
+  if (!target) throw new Error('Target chat ID is missing.');
+  if (test && target === process.env.WA_TARGET_CHAT_ID) throw new Error('Test and production targets must differ.');
+  const today = getToday();
+  const post = probe ? null : JSON.parse(fs.readFileSync('output/today_post.json', 'utf8'));
+  if (post) validatePost(post, today);
+  if (!test && (post.dry_run === true || process.env.DRY_RUN !== 'false')) {
+    console.log('[Sender] Dry run: handoff validated. No connection or database writes.');
     return;
   }
 
-
-  // ==========================================================
-  // CONNECT
-  // ==========================================================
-
-  console.log('');
-
-  console.log(
-    '[Sender] Connecting to WhatsApp...'
-  );
-
-
-  const client =
-    createClient();
-
-
-  try {
-
-    await connectClient(client, 150_000);
-
-
-    console.log(
-      '[Sender] WhatsApp connected.'
-    );
-
-
-    // ========================================================
-    // VERIFY TARGET
-    // ========================================================
-
-    let targetChat =
-      null;
-
-
-    try {
-
-      targetChat =
-        await client.getChatById(
-          targetChatId
-        );
-
-
-    } catch (error) {
-
-      console.warn(
-        '[Sender] getChatById() failed:',
-        error?.message ||
-        error
-      );
-    }
-
-
-    if (
-      targetChat
-    ) {
-
-      console.log(
-        `[Sender] Target confirmed: "${
-          targetChat.name ||
-          targetChatId
-        }"`
-      );
-
-
-      if (
-        targetChat.isReadOnly
-      ) {
-
-        throw new Error(
-          'GROUP_READ_ONLY: This account cannot send to the target group.'
-        );
-      }
-
-    } else {
-
-      console.warn(
-        '[Sender] Could not serialize target chat.'
-      );
-
-      console.warn(
-        '[Sender] Continuing using exact Chat ID.'
-      );
-    }
-
-
-    // ========================================================
-    // TEXT PROBE
-    // ========================================================
-
-    let result;
-
-
-    if (
-      probeMode
-    ) {
-
-      const probeText =
-        `CNEST AutoEngage connectivity test ✅\n` +
-        `${new Date().toLocaleString(
-          'en-IN',
-          {
-            timeZone:
-              'Asia/Kolkata',
-          }
-        )}`;
-
-
-      console.log('');
-
-      console.log(
-        '[Sender] 🔬 Sending TEXT probe...'
-      );
-
-
-      result =
-        await sendAndVerify(
-          client,
-          targetChatId,
-          probeText,
-          {}
-        );
-
-
-    } else {
-
-      // ======================================================
-      // POSTER MEDIA
-      // ======================================================
-
-      console.log('');
-
-      console.log(
-        '[Sender] Creating poster media...'
-      );
-
-
-      const media =
-        MessageMedia.fromFilePath(
-          postData.poster_path
-        );
-
-
-      console.log(
-        '[Sender] 🖼 Sending poster + caption...'
-      );
-
-
-      result =
-        await sendAndVerify(
-          client,
-          targetChatId,
-          media,
-          {
-            caption:
-              postData.caption,
-          }
-        );
-    }
-
-
-    // ========================================================
-    // VERIFIED SUCCESS
-    // ========================================================
-
-    console.log('');
-
-    console.log(
-      '[Sender] ✅ VERIFIED SEND SUCCESS'
-    );
-
-    console.log(
-      '[Sender] Message ID:',
-      result.messageId
-    );
-
-    console.log(
-      '[Sender] Final ACK:',
-      result.ack
-    );
-
-
-    /*
-     * Give WhatsApp a few extra seconds before closing
-     * Chromium/RemoteAuth.
-     */
-    console.log(
-      `[Sender] Keeping connection alive for ${
-        POST_SEND_GRACE_MS / 1000
-      } seconds...`
-    );
-
-
-    await sleep(
-      POST_SEND_GRACE_MS
-    );
-
-
-    // ========================================================
-    // TEST RESULT
-    // ========================================================
-
-    if (
-      testMode
-    ) {
-
-      const db =
-        initFirebase();
-
-
-      await db
-        .ref(
-          'cnest-auto-engage/system/last_test_send'
-        )
-        .set({
-
-          type:
-            probeMode
-              ? 'text_probe'
-              : 'poster',
-
-          verified:
-            true,
-
-          ack:
-            result.ack,
-
-          sent_at:
-            new Date()
-              .toISOString(),
-
-          chat_id:
-            targetChatId,
-
-          whatsapp_message_id:
-            result.messageId,
-
-        });
-
-
-      console.log(
-        '[Sender] Verified TEST result recorded in Firebase.'
-      );
-
-
+  const db = initFirebase();
+  const root = db.ref('cnest-auto-engage');
+  const settings = (await root.child('settings').get()).val() || {};
+  if (settings.enabled === false || (!test && (settings.auto_send === false || settings.dry_run === true))) {
+    console.log('[Sender] Send disabled by Firebase settings.');
+    return;
+  }
+  // A failed checkpoint requires investigation before any further sends.
+  if ((await root.child('system/session_checkpoint_failed').get()).val() === true) {
+    throw new Error('SESSION_CHECKPOINT_FAILED: repair session before another send.');
+  }
+  const owner = randomUUID();
+  const postRef = root.child(`posts/${today}`);
+  if (!test) {
+    const claim = await postRef.transaction(current => claimPost(current, owner, new Date().toISOString()));
+    if (!claim.committed) {
+      console.log('[Sender] Date already sent, in progress, or unverified. Skipping.');
       return;
     }
+  }
 
-
-    // ========================================================
-    // PRODUCTION SUCCESS
-    // ========================================================
-
-    const db =
-      initFirebase();
-
-    const today =
-      getToday();
-
-
-    await db
-      .ref(
-        `cnest-auto-engage/posts/${today}`
-      )
-      .update({
-
-        status:
-          'sent',
-
-        sent_at:
-          new Date()
-            .toISOString(),
-
-        whatsapp_message_id:
-          result.messageId,
-
-        whatsapp_ack:
-          result.ack,
-
-      });
-
-
-    await db
-      .ref(
-        'cnest-auto-engage/system'
-      )
-      .update({
-
-        last_success:
-          new Date()
-            .toISOString(),
-
-        last_auth_success:
-          new Date()
-            .toISOString(),
-
-        needs_reauthentication:
-          false,
-
-      });
-
-
-    const statRef =
-      db.ref(
-        'cnest-auto-engage/analytics/total_sent'
-      );
-
-
-    const snap =
-      await statRef.get();
-
-
-    await statRef.set(
-      (snap.val() || 0) + 1
-    );
-
-
-    console.log(
-      '[Sender] Production Firebase state updated.'
-    );
-
-
+  let client, attempted = false, result;
+  try {
+    client = createClient();
+    await connectClient(client, 150000);
+    const chat = await client.getChatById(target);
+    if (!chat) throw new Error('Cannot verify target chat.');
+    if (chat.isReadOnly) throw new Error('Target chat is read-only.');
+    // Checkpoint before the irreversible send as well as after closing Chromium.
+    // If this fails, never submit the message using an unpersistable session.
+    await client.authStrategy.storeRemoteSession();
+    attempted = true;
+    result = await sendAndVerify(client, target,
+      probe ? `CNEST connectivity check — ${today}. Please confirm this is readable.` : MessageMedia.fromFilePath(post.poster_path),
+      probe ? {} : { caption: post.caption });
+    const receipt = { whatsapp_message_id: result.messageId, whatsapp_ack: result.ack,
+      server_accepted_at: new Date().toISOString(), recipient_readability: 'not_verified' };
+    if (test) {
+      await root.child('system/last_test_send').set({ ...receipt, type: probe ? 'text_probe' : 'poster' });
+    } else {
+      // Record immediately: subsequent metadata/save failures must never trigger a resend.
+      await postRef.update({ ...receipt, status: 'sent', sent_at: receipt.server_accepted_at });
+      const updates = { 'system/last_success': receipt.server_accepted_at,
+        'system/last_template': post.template || null };
+      for (const article of post.articles || []) {
+        updates[`history/${article.fingerprint}`] = { ...article, date: today, recorded_at: receipt.server_accepted_at };
+      }
+      await root.update(updates);
+      await root.child('analytics/total_sent').transaction(value => (value || 0) + 1);
+      // Bound stored history and daily records; retain 60 days for troubleshooting.
+      const cutoff = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+      const history = (await root.child('history').get()).val() || {};
+      const oldPosts = (await root.child('posts').orderByKey().endAt(cutoff).get()).val() || {};
+      const removals = {};
+      for (const [key, value] of Object.entries(history)) {
+        if (String(value.date || value.recorded_at || '').slice(0, 10) < cutoff) removals[`history/${key}`] = null;
+      }
+      for (const key of Object.keys(oldPosts)) removals[`posts/${key}`] = null;
+      if (Object.keys(removals).length) await root.update(removals);
+    }
+    console.log('[Sender] Server accepted message. Recipient readability is not yet verified.');
   } catch (error) {
-
-    const errorMessage =
-      (
-        error?.message ||
-        String(error)
-      ).slice(
-        0,
-        1000
-      );
-
-
-    console.error('');
-
-    console.error(
-      '[Sender] ❌ SEND FAILED / UNVERIFIED'
-    );
-
-    console.error(
-      '[Sender]',
-      errorMessage
-    );
-
-
-    /*
-     * Important:
-     * A returned message ID without ACK is NOT success.
-     */
-    if (
-      !testMode
-    ) {
-
-      await updateFirebase(
-        'failed',
-        {
-          error:
-            errorMessage,
-        }
-      );
+    if (!test) {
+      await postRef.transaction(current => {
+        if (current?.send_owner !== owner || current.status === 'sent') return;
+        return { ...current, status: attempted ? 'send_unverified' : 'failed', error: String(error.message).slice(0, 500) };
+      });
     }
-
-
-    process.exitCode =
-      1;
-
-
+    throw error;
   } finally {
-
-    console.log('');
-
-    console.log(
-      '[Sender] Closing WhatsApp client...'
-    );
-
-
-    try {
-
-      await Promise.race([
-
-        client.destroy(),
-
-        sleep(
-          10_000
-        ),
-
-      ]);
-
-    } catch {
-      // Ignore shutdown issues.
+    if (client) {
+      // Allow key exchange/retry traffic before flushing and backing up the browser profile.
+      if (attempted) await sleep(60000);
+      try {
+        const checkpointSaved = await withTimeout(client.destroy(), 600000, 'Final session checkpoint timed out.');
+        if (checkpointSaved) {
+          await root.child('system').update({ session_checkpoint_failed: false,
+            last_session_checkpoint: new Date().toISOString() });
+        }
+      } catch (error) {
+        await root.child('system').update({ session_checkpoint_failed: true,
+          last_session_checkpoint_error: String(error.message).slice(0, 500) });
+        throw error;
+      }
     }
-
-
-    console.log(
-      '[Sender] Finished.'
-    );
   }
 }
 
-
-// ============================================================
-// START
-// ============================================================
-
-main()
-  .then(
-    () => {
-
-      process.exit(
-        process.exitCode || 0
-      );
-    }
-  )
-  .catch(
-    error => {
-
-      console.error(
-        '[Sender] Fatal error:',
-        error
-      );
-
-      process.exit(1);
-    }
-  );
+module.exports = { sendAndVerify, withTimeout, validatePost, claimPost };
+if (require.main === module) {
+  main().then(() => process.exit(0)).catch(error => {
+    console.error('[Sender]', error.message);
+    process.exit(1);
+  });
+}

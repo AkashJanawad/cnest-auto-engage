@@ -2,11 +2,11 @@
 CNEST AutoEngage - robust template-aware poster renderer.
 
 Designed specifically for:
-  assets/templates/template_01.jpg
-  assets/templates/template_02.jpg
-  assets/templates/template_03.jpg
-  assets/templates/template_04.jpg
-  assets/templates/template_05.jpg
+  assets/templates/Template1.png
+  assets/templates/Template2.png
+  assets/templates/Template3.png
+  assets/templates/Template4.png
+  assets/templates/Template5.png
 
 Public API is intentionally compatible with the existing main.py:
     PosterGenerator(...)
@@ -46,11 +46,11 @@ logger = logging.getLogger(__name__)
 # -----------------------------------------------------------------------------
 
 APPROVED_TEMPLATES: Tuple[str, ...] = (
-    "template_01.jpg",
-    "template_02.jpg",
-    "template_03.jpg",
-    "template_04.jpg",
-    "template_05.jpg",
+    "Template1.png",
+    "Template2.png",
+    "Template3.png",
+    "Template4.png",
+    "Template5.png",
 )
 
 # Coordinates are normalized to the final output image.
@@ -59,61 +59,23 @@ APPROVED_TEMPLATES: Tuple[str, ...] = (
 # footer:  small date/source area inside the content frame.
 # aux:     optional secondary box (template_04).
 # accent:  renderer accent family.
+# All five replacement artworks have LIGHT writing panels, even with dark surroundings.
+# Bounds stay inside the white panel, away from clipped corners and neon borders.
 TEMPLATE_PROFILES: Dict[str, dict] = {
-    "template_01.jpg": {
-        "theme": "light",
-        "accent": "blue",
-        "content": (0.075, 0.345, 0.925, 0.865),
-        "badge": (0.075, 0.323),
-        "footer": (0.075, 0.835, 0.925, 0.875),
-        "title_lines": 3,
-        "density": "roomy",
-        "light_cards": True,
-    },
-    "template_02.jpg": {
-        "theme": "light",
-        "accent": "teal",
-        "content": (0.072, 0.315, 0.928, 0.855),
-        "badge": (0.072, 0.294),
-        "footer": (0.072, 0.825, 0.928, 0.865),
-        "title_lines": 3,
-        "density": "roomy",
-        "light_cards": True,
-    },
-    "template_03.jpg": {
-        "theme": "dark",
-        "accent": "orange",
-        "content": (0.118, 0.330, 0.882, 0.800),
-        "badge": (0.118, 0.304),
-        "footer": (0.118, 0.765, 0.882, 0.808),
-        "title_lines": 3,
-        "density": "compact",
-        "light_cards": False,
-    },
-    "template_04.jpg": {
-        "theme": "dark",
-        "accent": "orange",
-        "content": (0.075, 0.330, 0.925, 0.665),
-        "badge": (0.075, 0.303),
-        "footer": (0.090, 0.705, 0.910, 0.785),
-        "aux": (0.060, 0.695, 0.940, 0.795),
-        "title_lines": 2,
-        "density": "compact",
-        "light_cards": True,
-    },
-    "template_05.jpg": {
-        "theme": "light",
-        "accent": "orange",
-        "content": (0.075, 0.325, 0.925, 0.855),
-        "badge": (0.075, 0.300),
-        "footer": (0.075, 0.825, 0.925, 0.870),
-        "title_lines": 3,
-        "density": "balanced",
-        "light_cards": True,
-    },
+    "Template1.png": {"content": (0.195, 0.315, 0.805, 0.735)},
+    "Template2.png": {"content": (0.195, 0.285, 0.805, 0.650)},
+    "Template3.png": {"content": (0.195, 0.285, 0.805, 0.670)},
+    "Template4.png": {"content": (0.195, 0.315, 0.805, 0.735)},
+    "Template5.png": {"content": (0.200, 0.325, 0.800, 0.645)},
 }
+for _profile in TEMPLATE_PROFILES.values():
+    _x1, _y1, _x2, _y2 = _profile["content"]
+    _profile.update(theme="light", accent="blue", title_lines=3, density="roomy",
+                    light_cards=True, badge=(_x1, _y1),
+                    footer=(_x1, _y2 - .03, _x2, _y2))
 
-DEFAULT_PROFILE = TEMPLATE_PROFILES["template_01.jpg"]
+
+DEFAULT_PROFILE = TEMPLATE_PROFILES["Template1.png"]
 
 
 # -----------------------------------------------------------------------------
@@ -635,11 +597,16 @@ class PosterGenerator:
         components = _component_palette(profile, colors)
 
         img = Image.open(template_path).convert("RGBA")
+        # Preserve source aspect ratio: Templates 1/4 are 4:5, 2/3/5 are 2:3.
+        # Configured width controls resolution; height follows the artwork.
+        self.height = round(self.width * img.height / img.width)
         img = img.resize((self.width, self.height), Image.Resampling.LANCZOS)
         draw = ImageDraw.Draw(img, "RGBA")
 
         title = _clean_text(poster_title)
         body = _clean_text(poster_body)
+        if category == "STARTUP_TERM":
+            return self._render_term(img, profile, colors, title, body, date_str)
         category_text = _clean_text(category.replace("_", " ")) or "CNEST UPDATE"
         source = _clean_text(source_name or "")
 
@@ -686,7 +653,7 @@ class PosterGenerator:
         # --------------------------------------------------------------
         title_max_h = int(content_h * (0.25 if profile["density"] == "compact" else 0.28))
         title_start = 58 if profile["density"] == "roomy" else 54
-        if template_name == "template_05.jpg":
+        if template_name == "Template5.png":
             title_start = 48
 
         title_lines, title_font, title_h = _fit_text(
@@ -935,6 +902,58 @@ class PosterGenerator:
     # ------------------------------------------------------------------
     # Component renderers
     # ------------------------------------------------------------------
+
+    def _render_term(self, img, profile, colors, title, meaning, date_str):
+        """Render a complete definition inside the measured white writing panel."""
+        draw = ImageDraw.Draw(img, "RGBA")
+        x1, y1, x2, y2 = self._rect(profile["content"])
+        width, height = x2 - x1, y2 - y1
+        scale = self.width / 1080
+        spacing = max(5, round(12 * scale))
+        label_font = _load_font(self.font_dir, round(23 * scale), bold=True)
+        meaning_label_font = _load_font(self.font_dir, round(22 * scale), bold=True)
+        # Measure the whole block; shrink together rather than clipping a definition.
+        for factor in (1.0, .95, .90, .85, .80, .75, .70):
+            title_font = _load_font(self.font_dir, round(78 * scale * factor), bold=True)
+            body_font = _load_font(self.font_dir, round(42 * scale * factor))
+            title_lines = _wrap_pixels(draw, title, title_font, width)
+            body_lines = _wrap_pixels(draw, meaning, body_font, width)
+            title_h = len(title_lines) * (_line_height(draw, title_font) + spacing) - spacing
+            body_h = len(body_lines) * (_line_height(draw, body_font) + spacing) - spacing
+            gap = round(30 * scale * factor)
+            label_h = _line_height(draw, label_font)
+            meaning_label_h = _line_height(draw, meaning_label_font)
+            total = label_h + title_h + body_h + meaning_label_h + gap * 4 + round(6 * scale)
+            if total <= height and len(title_lines) <= 3:
+                break
+        else:
+            raise ValueError("Word and definition do not fit the template safely; shorten the text.")
+
+        y = y1 + (height - total) // 2
+        # Anchor on the actual visible glyph bounds so every pixel stays in the safe zone.
+        def write_lines(lines, font, color):
+            nonlocal y
+            for line in lines:
+                bbox = draw.textbbox((0, 0), line, font=font)
+                draw.text((x1 - bbox[0], y - bbox[1]), line, font=font, fill=color)
+                y += _line_height(draw, font) + spacing
+            y -= spacing
+
+        write_lines(["STARTUP WORD OF THE DAY"], label_font, colors["accent"])
+        y += gap
+        write_lines(title_lines, title_font, colors["headline"])
+        y += gap
+        bar_h = max(3, round(6 * scale))
+        draw.rounded_rectangle((x1, y, x1 + round(100 * scale), y + bar_h), radius=3, fill=colors["accent"])
+        draw.rounded_rectangle((x1 + round(108 * scale), y, x1 + round(145 * scale), y + bar_h), radius=3, fill=(247, 130, 35, 255))
+        y += bar_h + gap
+        write_lines(["WHAT IT MEANS"], meaning_label_font, colors["accent"])
+        y += gap
+        write_lines(body_lines, body_font, colors["body"])
+        safe_date = re.sub(r"[^A-Za-z0-9-]+", "-", date_str or "preview")
+        out = self.output_dir / f"{safe_date}-cnest-update.png"
+        img.convert("RGB").save(out, "PNG", optimize=True)
+        return str(out)
 
     def _draw_category_badge(self, draw, profile, colors, category: str) -> None:
         bx = int(profile["badge"][0] * self.width)

@@ -4,6 +4,7 @@ import re
 from typing import List
 
 import feedparser
+import httpx
 
 from ..schemas import Article
 from .base import BaseSource
@@ -30,10 +31,10 @@ class RSSSource(BaseSource):
         self.max_articles = max_articles
 
     def fetch(self) -> List[Article]:
-        feed = feedparser.parse(
-            self.url,
-            request_headers={"User-Agent": "CNEST-AutoEngage/1.0 (+https://klecnest.org)"},
-        )
+        response = httpx.get(self.url, timeout=self.timeout, follow_redirects=True,
+                             headers={"User-Agent": "CNEST-AutoEngage/1.0 (+https://klecnest.org)"})
+        response.raise_for_status()
+        feed = feedparser.parse(response.content)
 
         if feed.bozo and not feed.entries:
             raise ValueError(f"Feed parse error: {feed.bozo_exception}")

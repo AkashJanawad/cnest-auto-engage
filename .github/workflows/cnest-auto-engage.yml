@@ -14,8 +14,10 @@ on:
           - production
 
   schedule:
-    - cron: "10 10 * * *"
-      timezone: "Asia/Kolkata"
+    - cron: "30 4 * * *"  # 10:00 AM IST; GitHub may start scheduled jobs late.
+
+permissions:
+  contents: read
 
 concurrency:
   group: cnest-auto-engage
@@ -31,17 +33,13 @@ jobs:
 
 
     env:
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      OPENROUTER_MODEL: "openrouter/free"
-      OPENROUTER_ENHANCE_NEWS: "false"
-
       FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL }}
       FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
 
       WHATSAPP_SESSION_ENCRYPTION_KEY: ${{ secrets.WHATSAPP_SESSION_ENCRYPTION_KEY }}
 
-      WA_TEST_CHAT_ID: ${{ vars.WA_TEST_CHAT_ID }}
-      WA_TARGET_CHAT_ID: ${{ vars.WA_TARGET_CHAT_ID }}
+      WA_TEST_CHAT_ID: ${{ vars.WA_TEST_CHAT_ID || secrets.WA_TEST_CHAT_ID }}
+      WA_TARGET_CHAT_ID: ${{ vars.WA_TARGET_CHAT_ID || secrets.WA_TARGET_CHAT_ID }}
 
       LOG_LEVEL: "INFO"
 
@@ -54,6 +52,20 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check required GitHub configuration
+        shell: pwsh
+        env:
+          REQUESTED_MODE: ${{ inputs.mode }}
+        run: |
+          $required = @("FIREBASE_DATABASE_URL", "FIREBASE_SERVICE_ACCOUNT_JSON", "WHATSAPP_SESSION_ENCRYPTION_KEY")
+          if ($env:REQUESTED_MODE -eq "test") { $required += "WA_TEST_CHAT_ID" }
+          else { $required += "WA_TARGET_CHAT_ID" }
+          foreach ($name in $required) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Missing GitHub Actions secret or variable: $name"
+            }
+          }
 
 
       # ======================================================
@@ -106,6 +118,14 @@ jobs:
         shell: pwsh
         run: |
           npm ci
+
+      - name: Run Python tests
+        shell: pwsh
+        run: python -m pytest tests -q
+
+      - name: Run sender tests (offline)
+        shell: pwsh
+        run: node --test tests/test_sender.cjs
 
 
       # ======================================================
@@ -321,14 +341,18 @@ jobs:
       # ======================================================
 
       - name: Verify generated post
+        id: post
         shell: pwsh
         run: |
           $handoff = "output\today_post.json"
 
           if (-not (Test-Path $handoff)) {
-              throw "ERROR: output/today_post.json was not generated."
+              Write-Host "No post to send (disabled or already processed)."
+              Add-Content -Path $env:GITHUB_OUTPUT -Value "ready=false"
+              exit 0
           }
 
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "ready=true"
           Write-Host "Generated post:"
           Get-Content $handoff
 
@@ -338,7 +362,7 @@ jobs:
       # ======================================================
 
       - name: WhatsApp dry-run
-        if: steps.mode.outputs.mode == 'dry-run'
+        if: steps.post.outputs.ready == 'true' && steps.mode.outputs.mode == 'dry-run'
         env:
           DRY_RUN: "true"
         shell: pwsh
@@ -351,7 +375,7 @@ jobs:
       # ======================================================
 
       - name: Send to test WhatsApp group
-        if: steps.mode.outputs.mode == 'test'
+        if: steps.post.outputs.ready == 'true' && steps.mode.outputs.mode == 'test'
         env:
           DRY_RUN: "true"
         shell: pwsh
@@ -364,7 +388,7 @@ jobs:
       # ======================================================
 
       - name: Send to production WhatsApp group
-        if: steps.mode.outputs.mode == 'production'
+        if: steps.post.outputs.ready == 'true' && steps.mode.outputs.mode == 'production'
         env:
           DRY_RUN: "false"
         shell: pwsh
