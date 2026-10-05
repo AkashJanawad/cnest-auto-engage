@@ -1,11 +1,14 @@
 import json
+import pytest
+from src.python.daily_digest import TERMS
 from datetime import datetime, timezone
 
 from src.python import main as pipeline
 from src.python.schemas import Article
 
 
-def test_dry_pipeline_writes_handoff_without_changing_firebase(monkeypatch, tmp_path):
+@pytest.mark.parametrize("cursor", [None, 1, 364, 365])
+def test_dry_pipeline_writes_handoff_without_changing_firebase(monkeypatch, tmp_path, cursor):
     monkeypatch.chdir(tmp_path)
     for key in ('FIREBASE_DATABASE_URL', 'FIREBASE_SERVICE_ACCOUNT_JSON'):
         monkeypatch.setenv(key, 'test-only')
@@ -24,6 +27,8 @@ def test_dry_pipeline_writes_handoff_without_changing_firebase(monkeypatch, tmp_
         def _ref(self, path):
             class Ref:
                 def get(self):
+                    if path == 'system/next_word_index':
+                        return cursor
                     return {} if path == 'settings' else None
             return Ref()
 
@@ -54,6 +59,8 @@ def test_dry_pipeline_writes_handoff_without_changing_firebase(monkeypatch, tmp_
     pipeline.main()
     handoff = json.loads((tmp_path / 'output/today_post.json').read_text(encoding='utf-8'))
     assert handoff['dry_run'] is True
+    assert handoff['word_index'] == (cursor or 0)
+    assert handoff['term'] == TERMS[(cursor or 0) % len(TERMS)][0]
     assert len(handoff['articles']) == 1
     assert 'https://example.com/story' in handoff['caption']
     assert handoff['term'] not in article.title

@@ -24,9 +24,10 @@ def test_five_distinct_updates_with_exact_source_links_and_formatting():
     assert len(selected) == 5
     digest = build_digest(selected, "2026-10-03")
     assert "*STARTUP NEWS | 3RD OCTOBER 2026*" in digest['caption']
-    assert digest['caption'].count('🔗 Read more') == 5
+    assert digest['caption'].count('🔗 ') == 5
     assert '💡 *STARTUP INSIGHT OF THE DAY*' in digest['caption']
-    assert '_For student founders:_' in digest['caption']
+    assert 'Students built a tool' not in digest['caption']
+    assert len(digest['caption']) < 1200
     assert all(a.url in digest['caption'] for a in selected)
     assert len(digest['articles']) == 5
 
@@ -42,25 +43,26 @@ def test_shortage_does_not_fabricate_updates():
     assert digest['term'] and digest['meaning']
 
 
-def test_term_rotation_is_stable_and_does_not_repeat_next_day():
-    assert build_digest([], "2026-10-03") == build_digest([], "2026-10-03")
-    assert build_digest([], "2026-10-03")['term'] != build_digest([], "2026-10-04")['term']
-    assert len({t[0] for t in TERMS}) == len(TERMS)
+def test_workbook_sequence_uses_cursor_not_calendar():
+    assert len(TERMS) == 365
+    assert build_digest([], "2026-10-03", 0)['term'] == 'Idea'
+    assert build_digest([], "2026-10-09", 0)['term'] == 'Idea'
+    assert build_digest([], "2026-10-09", 1)['term'] == TERMS[1][0]
+    assert build_digest([], "2026-10-09", 364)['term'] == 'Tax'
+    assert build_digest([], "2026-10-09", 365)['term'] == 'Idea'
 
 
-def test_sunday_quiz_and_monday_answer_match_across_year_boundary():
-    for sunday in (date(2026, 10, 4), date(2027, 1, 3)):
-        quiz = weekly_quiz(sunday)
-        caption = build_digest([], sunday)['caption']
-        answer = build_digest([], sunday + timedelta(days=1))['caption']
-        assert 'SUNDAY STARTUP MINI-QUIZ' in caption
-        assert 'QUIZ ANSWER' not in caption
-        assert 'Your turn:' not in caption
-        assert len(set(quiz['options'])) == 3
-        assert quiz['options']['ABC'.index(quiz['answer'])] == quiz['term']
-        assert f"*{quiz['answer']}) {quiz['term']}*" in answer
-        assert quiz['meaning'] in answer
-        assert quiz['term'] == build_digest([], sunday - timedelta(days=3))['term']
+def test_sunday_quiz_and_persisted_monday_answer_match():
+    sunday = date(2026, 10, 11)
+    digest = build_digest([], sunday, 6)
+    quiz = digest['quiz']
+    answer = build_digest([], sunday + timedelta(days=1), 7, quiz)['caption']
+    assert 'SUNDAY STARTUP MINI-QUIZ' in digest['caption']
+    assert quiz['term'] == TERMS[3][0]
+    assert len(set(quiz['options'])) == 3
+    assert f"*{quiz['answer']}) {quiz['term']}*" in answer
+    assert 'QUIZ ANSWER' not in build_digest([], sunday + timedelta(days=1), 7)['caption']
+    assert 'QUIZ ANSWER' not in build_digest([], sunday + timedelta(days=8), 7, quiz)['caption']
 
 
 def test_weekdays_do_not_include_extra_quiz_or_answer():

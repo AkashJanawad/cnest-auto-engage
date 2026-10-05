@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { sendAndVerify, claimPost, validatePost } = require('../src/whatsapp/sender');
+const { sendAndVerify, claimPost, validatePost, sentWordUpdates } = require('../src/whatsapp/sender');
 const DurableAuth = require('../src/whatsapp/durable-auth');
 const { RemoteAuth } = require('whatsapp-web.js');
 const { protectSession, releaseSessionLease } = require('../src/whatsapp/session-lease');
@@ -166,4 +166,16 @@ test('simultaneous backup requests are serialized', async () => {
     await Promise.all([auth.storeRemoteSession(), auth.storeRemoteSession()]);
     assert.equal(peak, 1);
   } finally { RemoteAuth.prototype.storeRemoteSession = original; }
+});
+
+
+test('production receipt and next workbook row share one atomic update', () => {
+  const receipt = { server_accepted_at: '2026-10-05T04:30:00Z', whatsapp_ack: 1 };
+  const quiz = { date: '2026-10-04', answer: 'B' };
+  const updates = sentWordUpdates({ word_index: 364, quiz }, '2026-10-05', receipt);
+  assert.equal(updates['system/next_word_index'], 365);
+  assert.equal(updates['posts/2026-10-05/status'], 'sent');
+  assert.equal(updates['posts/2026-10-05/whatsapp_ack'], 1);
+  assert.deepEqual(updates['system/weekly_quiz'], quiz);
+  assert.throws(() => sentWordUpdates({}, '2026-10-05', receipt), /Invalid word index/);
 });

@@ -66,6 +66,20 @@ function claimPost(current, owner, now) {
   return { ...(current || {}), status: 'sending', send_owner: owner, send_started_at: now };
 }
 
+function sentWordUpdates(post, today, receipt) {
+  if (!Number.isSafeInteger(post.word_index) || post.word_index < 0) {
+    throw new Error('Invalid word index; regenerate the daily post.');
+  }
+  const updates = {
+    [`posts/${today}/status`]: 'sent',
+    [`posts/${today}/sent_at`]: receipt.server_accepted_at,
+    'system/next_word_index': post.word_index + 1,
+  };
+  for (const [key, value] of Object.entries(receipt)) updates[`posts/${today}/${key}`] = value;
+  if (post.quiz) updates['system/weekly_quiz'] = post.quiz;
+  return updates;
+}
+
 async function main() {
   const test = process.argv.includes('--test');
   const probe = process.argv.includes('--probe');
@@ -106,6 +120,13 @@ async function main() {
   try {
     client = createClient();
     await connectClient(client, 150000);
+    // Check under the exclusive session lease, before any WhatsApp send.
+    if (!test) {
+      const cursor = (await root.child('system/next_word_index').get()).val() ?? 0;
+      if (!Number.isSafeInteger(post.word_index) || post.word_index !== cursor) {
+        throw new Error('STALE_WORD: regenerate the daily post before sending.');
+      }
+    }
     const chat = await client.getChatById(target);
     if (!chat) throw new Error('Cannot verify target chat.');
     if (chat.isReadOnly) throw new Error('Target chat is read-only.');
@@ -122,7 +143,8 @@ async function main() {
       await root.child('system/last_test_send').set({ ...receipt, type: probe ? 'text_probe' : 'poster' });
     } else {
       // Record immediately: subsequent metadata/save failures must never trigger a resend.
-      await postRef.update({ ...receipt, status: 'sent', sent_at: receipt.server_accepted_at });
+      // Receipt and vocabulary progress commit atomically; metadata failures cannot consume twice.
+      await root.update(sentWordUpdates(post, today, receipt));
       const updates = { 'system/last_success': receipt.server_accepted_at,
         'system/last_template': post.template || null };
       for (const article of post.articles || []) {
@@ -169,7 +191,7 @@ async function main() {
   }
 }
 
-module.exports = { sendAndVerify, withTimeout, validatePost, claimPost };
+module.exports = { sendAndVerify, withTimeout, validatePost, claimPost, sentWordUpdates };
 if (require.main === module) {
   main().then(() => process.exit(0)).catch(error => {
     console.error('[Sender]', error.message);

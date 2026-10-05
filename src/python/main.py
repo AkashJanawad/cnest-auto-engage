@@ -130,7 +130,13 @@ def main() -> None:
     threshold = float(settings.get("minimum_relevance", cfg["content"]["min_relevance_score"]))
     ranked = rank_articles(unique, credibility, cfg["content"]["freshness_hours"], min_score=threshold)
     selected = select_updates(ranked, freshness_hours=cfg["content"]["freshness_hours"])
-    digest = build_digest(selected, today)
+    word_index = firebase._ref("system/next_word_index").get()
+    if word_index is None:
+        word_index = 0
+    if isinstance(word_index, bool) or not isinstance(word_index, int) or word_index < 0:
+        raise ValueError("Invalid startup word cursor in Firebase")
+    previous_quiz = firebase._ref("system/weekly_quiz").get()
+    digest = build_digest(selected, today, word_index, previous_quiz)
     logger.info("Digest: %s fresh updates; startup term: %s", len(selected), digest["term"])
 
     pcfg = cfg["poster"]
@@ -145,7 +151,8 @@ def main() -> None:
 
     handoff = {"poster_path": poster, "caption": digest["caption"], "date": today,
                "category": "STARTUP_TERM", "term": digest["term"], "meaning": digest["meaning"],
-               "template": template, "articles": digest["articles"], "dry_run": dry_run}
+               "template": template, "articles": digest["articles"], "dry_run": dry_run,
+               "word_index": digest["word_index"], "quiz": digest["quiz"]}
     # Dry/test generation never consumes history, overwrites a live post or rotates state.
     if not dry_run:
         def save_generated(current):

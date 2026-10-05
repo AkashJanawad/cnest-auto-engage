@@ -2,14 +2,14 @@
 
 ## Content
 
-- Poster: one startup term and its short meaning, on a 31-term date-based rotation.
-- Caption: up to five fresh, distinct article headlines, short feed excerpts and original source URLs; a practical insight and one student question.
+- Poster: one word and its exact meaning from `Daily_Startup_Words.xlsx`, sheet `Daily Startup Words`, in Day order. Starts with Day 1 (Idea). `system/next_word_index` is a zero-based Firebase cursor, advanced atomically with the production server-acceptance receipt. Dry runs, tests and generation alone never advance it. After Day 365 the sequence repeats. Missed days do not skip words. Keep workbook row order stable after starting; a missing or malformed workbook fails generation instead of inventing a word.
+- Caption: up to five fresh, distinct bold headlines and original source URLs, without the longer feed excerpts; a one-sentence insight and one student question.
 - No AI calls in the daily pipeline. Insights are curated learning tips, not claims that an AI has inferred a market trend.
 - Only dated articles within 72 hours qualify. Fewer than five qualifying articles is disclosed. No old news or invented stories fill empty slots.
 - Default relevance threshold is 0.55. An existing Firebase `settings/minimum_relevance` overrides it; a high value may produce fewer stories.
 - Duplicate history records all sent articles, not dry runs. Near-identical titles and identical URLs within an edition are filtered; this is not perfect semantic story clustering.
 - Uses `Template1.png` through `Template5.png` in `assets/templates/`. Each white writing panel has its own measured safe area. Output width is 1080 px; height preserves the source aspect ratio (1350 px for 1/4, 1620 px for 2/3/5). Long text shrinks to fit; definitions are never silently clipped.
-- Sunday captions include a three-option mini-quiz on a term from the preceding Thursday. Monday reveals the matching answer. Other days retain the student question. Quiz selection is deterministic, with no API calls or additional messages.
+- Sunday captions include a three-option mini-quiz from the workbook, reviewing the word three sequence positions earlier (or the first word during startup). The sent quiz is persisted; Monday reveals its answer only if that Sunday quiz was recorded. Other days retain the student question. No API calls or additional messages are needed.
 
 ## What was observed on October 3, 2026
 

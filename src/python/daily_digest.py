@@ -10,40 +10,9 @@ from dateutil.parser import parse
 from .duplicate_detector import generate_fingerprint
 
 
-# Stable day-based rotation: retries pick the same word; no usage-history writes.
-TERMS = (
-    ("MVP", "Minimum Viable Product: the simplest usable version of your idea that helps you learn from real users."),
-    ("Bootstrapping", "Building a business using your own resources and customer revenue, instead of relying on outside investors."),
-    ("Product-Market Fit", "When a clear group of customers finds your product useful enough to keep using or paying for it."),
-    ("Runway", "How long your startup can keep operating with its available cash at its current spending pace."),
-    ("Burn Rate", "How quickly a startup uses its cash. Net burn is cash spent minus cash coming in over a period."),
-    ("Pivot", "Changing an important part of your startup's approach after learning that the current one is not working."),
-    ("Pitch", "A short explanation of the problem you solve, who needs your solution, and why your team can deliver it."),
-    ("Incubator", "An organisation that helps early founders develop ideas with mentoring, networks and practical resources."),
-    ("Accelerator", "A structured programme that helps selected startups make progress over a fixed period."),
-    ("Seed Funding", "Early investment used to develop a product, understand customers and test whether a business can work."),
-    ("Equity", "An ownership share in a company. Holding equity means owning part of that business."),
-    ("Dilution", "A reduction in your ownership percentage when a company issues new shares."),
-    ("Cap Table", "A record showing who owns shares or options in a company and how much each person holds."),
-    ("Angel Investor", "An individual who invests their own money in a startup, often at an early stage."),
-    ("Venture Capital", "Investment in startups that investors believe could grow significantly, usually in exchange for ownership."),
-    ("Value Proposition", "A clear reason why a customer should choose your solution: the useful benefit it gives them."),
-    ("Customer Discovery", "Learning about potential customers' problems and behaviour before deciding what to build."),
-    ("Prototype", "An early model of a solution used to test an idea. It does not need every feature of a finished product."),
-    ("Traction", "Evidence that your startup is making progress, such as repeat users, paying customers or growing demand."),
-    ("Revenue", "Money a business earns from selling its products or services, before subtracting expenses."),
-    ("Profit", "What remains from revenue after the relevant business expenses have been subtracted."),
-    ("CAC", "Customer Acquisition Cost: acquisition spending divided by the number of new customers gained in that period."),
-    ("Retention", "How well a product keeps customers coming back over time."),
-    ("Churn", "The share of customers who stop using or paying for a product during a period."),
-    ("Business Model", "How a business creates value for customers, delivers that value and earns money from it."),
-    ("B2B", "Business-to-Business: selling a product or service to other businesses."),
-    ("B2C", "Business-to-Consumer: selling a product or service directly to individual customers."),
-    ("SaaS", "Software as a Service: software customers access online, commonly through a subscription."),
-    ("Moat", "An advantage that makes it difficult for competitors to copy or replace your business."),
-    ("Unit Economics", "The revenue and costs associated with one unit, such as one order or customer."),
-    ("Go-to-Market", "Your plan for reaching the right customers and helping them start using or buying your product."),
-)
+from .startup_words import load_words
+
+TERMS = load_words()
 
 INSIGHTS = (
     ("Validate before you build. Customer behaviour gives stronger evidence than compliments about an idea.",
@@ -120,9 +89,9 @@ def select_updates(ranked, now=None, freshness_hours=72, count=5):
     return selected
 
 
-def weekly_quiz(sunday):
+def weekly_quiz(sunday, word_index=0):
     """Quiz on a term from the preceding week; deterministic across retries/year boundaries."""
-    index = (sunday - timedelta(days=3) - date(2026, 1, 1)).days % len(TERMS)
+    index = max(0, word_index - 3) % len(TERMS)
     term, meaning = TERMS[index]
     options = [term, TERMS[(index + 7) % len(TERMS)][0], TERMS[(index + 17) % len(TERMS)][0]]
     rotation = (sunday.toordinal() // 7) % 3
@@ -131,26 +100,26 @@ def weekly_quiz(sunday):
             "answer": "ABC"[options.index(term)]}
 
 
-def engagement_lines(day, question):
+def engagement_lines(day, question, word_index=0, previous_quiz=None):
     if day.weekday() == 6:
-        quiz = weekly_quiz(day)
+        quiz = weekly_quiz(day, word_index)
         return ["", "🧠 *SUNDAY STARTUP MINI-QUIZ*", "Which startup term matches this meaning?",
                 f"_{quiz['meaning']}_", "",
                 *[f"*{letter})* {option}" for letter, option in zip("ABC", quiz['options'])],
                 "", "💬 Reply with *A, B or C*. _Answer in Monday's update!_"]
-    if day.weekday() == 0:
+    if day.weekday() == 0 and previous_quiz and previous_quiz.get("date") == (day - timedelta(days=1)).isoformat():
         sunday = day - timedelta(days=1)
-        quiz = weekly_quiz(sunday)
+        quiz = previous_quiz
         return ["", f"✅ *QUIZ ANSWER | {sunday.strftime('%d %b').upper()}*",
                 f"*{quiz['answer']}) {quiz['term']}* — {quiz['meaning']}"]
     return ["", f"💬 *Your turn:* {question}"]
 
 
-def build_digest(articles, day):
+def build_digest(articles, day, word_index=0, previous_quiz=None):
     """Use feed facts verbatim/extractively; never manufacture news to fill five slots."""
     day = date.fromisoformat(day) if isinstance(day, str) else day
     index = (day - date(2026, 1, 1)).days
-    term, meaning = TERMS[index % len(TERMS)]
+    term, meaning = TERMS[word_index % len(TERMS)]
     insight, action, question = INSIGHTS[index % len(INSIGHTS)]
     ordinal = 'TH' if 10 <= day.day % 100 <= 20 else {1: 'ST', 2: 'ND', 3: 'RD'}.get(day.day % 10, 'TH')
     heading = f"🚀 *STARTUP NEWS | {day.day}{ordinal} {day.strftime('%B %Y').upper()}*"
@@ -160,21 +129,16 @@ def build_digest(articles, day):
     numbers = ('1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣')
     for number, article in zip(numbers, articles[:5]):
         title = shorten(article.title, 125)
-        text = plain(article.description)
-        # A compact excerpt from the feed, not an invented AI summary.
-        summary = shorten(re.split(r"(?<=[.!?])\s+", text)[0], 180) if text else ""
         emoji = '💰' if re.search(r'fund|rais|invest', title, re.I) else '🚀'
         lines += ["", f"{number} {emoji} *{title}*"]
-        if summary and summary.lower().rstrip('.') != title.lower().rstrip('.'):
-            lines.append(summary)
-        lines += [f"🔗 Read more — {plain(article.source_name)}", article.url]
+        lines += [f"🔗 {plain(article.source_name)}: {article.url}"]
     if not articles:
         lines += ["", "No fresh articles passed today's checks. Here is your daily learning takeaway."]
-    lines += ["", "💡 *STARTUP INSIGHT OF THE DAY*", insight,
-              "", f"_For student founders:_ {action}"]
-    lines += engagement_lines(day, question)
-    lines += ["", "#CNEST #StudentFounders #StartupLearning"]
+    lines += ["", "💡 *STARTUP INSIGHT OF THE DAY*", insight.split(". ")[0].rstrip(".") + "."]
+    lines += engagement_lines(day, question, word_index, previous_quiz)
     return {
+        "word_index": word_index,
+        "quiz": {**weekly_quiz(day, word_index), "date": day.isoformat()} if day.weekday() == 6 else None,
         "term": term, "meaning": meaning, "caption": "\n".join(lines),
         "articles": [{"title": a.title, "source": a.source_name, "url": a.url,
                       "published_at": a.published_at, "fingerprint": generate_fingerprint(a)} for a in articles[:5]],
